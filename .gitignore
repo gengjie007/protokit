@@ -1,0 +1,23 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dependencies and generated output
+node_modules/
+.output/
+.tanstack/
+.wrangler/
+.vinxi/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local tooling and logs
+.DS_Store
+._*
+*.log
