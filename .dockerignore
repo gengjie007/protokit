@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+node_modules
+.output
+.vinxi
+dist
+.DS_Store
+*.log

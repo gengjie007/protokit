@@ -1,0 +1,275 @@
+import { createHash, createHmac } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { Sandbox } from "e2b";
+
+export const sandboxLifetimeMs = 365 * 24 * 60 * 60_000;
+const renewWindowMs = 24 * 60 * 60_000;
+const maxArchiveBytes = 100 * 1024 ** 2;
+const appPort = "3001";
+const sourceDir = "/tmp/protokit-source";
+const nodePath = "export PATH=/tmp/protokit-node/bin:$PATH; ";
+const nodeArchiveSha256 =
+  "d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307";
+const nodeVersionCheck =
+  "node -e 'process.exit(+process.versions.node.split(\".\")[0] === 22 ? 0 : 1)'";
+const digest = (value) => createHash("sha256").update(value).digest();
+
+export function createSandboxRuntime() {
+  const {
+    RUNNER_SANDBOX_NAMESPACE: namespace,
+    RUNNER_SANDBOX_TEMPLATE: template,
+    RUNNER_SANDBOX_PREVIEW_SECRET: masterSecret,
+    E2B_DOMAIN: domain,
+    E2B_API_KEY: apiKey,
+  } = process.env;
+  if (
+    !namespace ||
+    !template ||
+    !apiKey ||
+    !domain ||
+    !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(domain)
+  ) {
+    throw new Error("Incomplete sandbox Runner configuration");
+  }
+  const direct = process.env.RUNNER_SANDBOX_DIRECT_DOMAIN;
+  if (direct && direct !== domain)
+    throw new Error("Direct preview domain must match E2B_DOMAIN");
+  const api = { apiKey, domain };
+  const gateSecret = (id) =>
+    createHmac("sha256", masterSecret).update(id).digest("hex");
+  const owned = (info) => info.metadata?.protokitNamespace === namespace;
+
+  async function* instances() {
+    const pages = Sandbox.list({
+      ...api,
+      query: {
+        metadata: { protokitNamespace: namespace },
+        state: ["running", "paused"],
+      },
+    });
+    while (pages.hasNext) {
+      for (const info of await pages.nextItems()) {
+        if (owned(info)) yield info;
+      }
+    }
+  }
+
+  function route(info) {
+    if (!/^[a-z0-9-]+$/.test(info.sandboxId))
+      throw new Error("Invalid sandbox ID");
+    return {
+      id: info.sandboxId,
+      host: `3000-${info.sandboxId}.${domain}`,
+      secret: masterSecret ? gateSecret(info.sandboxId) : undefined,
+    };
+  }
+
+  async function start(job, archive, config) {
+    if ((await stat(archive)).size > maxArchiveBytes)
+      throw new Error("Sandbox source archive exceeds 100 MiB");
+
+    const sb = await Sandbox.betaCreate(template, {
+      ...api,
+      timeoutMs: sandboxLifetimeMs,
+      autoPause: true,
+      secure: true,
+      metadata: {
+        protokitNamespace: namespace,
+        deploymentId: job.deployment_id,
+        commit: job.sha,
+        gitlabProjectId: String(job.gitlab_project_id),
+      },
+    });
+    const payload = await readFile(archive);
+    await sb.files.write(
+      "/tmp/protokit-source.tar.gz",
+      payload.buffer.slice(
+        payload.byteOffset,
+        payload.byteOffset + payload.byteLength,
+      ),
+    );
+    await sb.files.write(
+      "/tmp/protokit-sandbox-gate.mjs",
+      await readFile(new URL("./sandbox-gate.mjs", import.meta.url), "utf8"),
+    );
+    await sb.files.write(
+      "/tmp/protokit-sandbox-app-listen.cjs",
+      await readFile(
+        new URL("./sandbox-app-listen.cjs", import.meta.url),
+        "utf8",
+      ),
+    );
+    await sb.commands.run(
+      "mkdir -p /tmp/protokit-source && tar -xzf /tmp/protokit-source.tar.gz --strip-components=1 -C /tmp/protokit-source && unlink /tmp/protokit-source.tar.gz",
+      { timeoutMs: 120_000 },
+    );
+    try {
+      await sb.commands.run(nodeVersionCheck, { timeoutMs: 10_000 });
+    } catch {
+      const runtimeArchive = process.env.RUNNER_SANDBOX_NODE_ARCHIVE;
+      if (
+        !runtimeArchive ||
+        (await stat(runtimeArchive)).size > 40 * 1024 ** 2
+      ) {
+        throw new Error(
+          "沙箱模板需要 Node.js 22，或配置已校验的 Node.js 22 运行时归档",
+        );
+      }
+      const node = await readFile(runtimeArchive);
+      if (digest(node).toString("hex") !== nodeArchiveSha256)
+        throw new Error("Node.js runtime archive checksum mismatch");
+      await sb.files.write(
+        "/tmp/protokit-node.tar.xz",
+        node.buffer.slice(node.byteOffset, node.byteOffset + node.byteLength),
+      );
+      await sb.commands.run(
+        'test "$(uname -m)" = x86_64 && mkdir -p /tmp/protokit-node && ' +
+          "tar -xJf /tmp/protokit-node.tar.xz --strip-components=1 -C /tmp/protokit-node && unlink /tmp/protokit-node.tar.xz",
+        { timeoutMs: 90_000 },
+      );
+      await sb.commands.run(nodePath + nodeVersionCheck, { timeoutMs: 10_000 });
+    }
+    const projectType = await sb.commands.run(
+      'if [ -f package.json ]; then printf node; else printf static; fi',
+      { cwd: sourceDir, timeoutMs: 10_000 },
+    );
+    const isStatic = projectType.stdout.trim() === "static";
+    if (isStatic) {
+      if (config.apiPath) throw new Error("静态仓库无法提供配置的 API");
+      await sb.files.write(
+        "/tmp/protokit-sandbox-static.mjs",
+        await readFile(new URL("./sandbox-static.mjs", import.meta.url), "utf8"),
+      );
+      const entry = await sb.commands.run(nodePath + "node /tmp/protokit-sandbox-static.mjs --check", {
+        cwd: sourceDir,
+        timeoutMs: 10_000,
+      });
+      if (!entry.stdout.trim())
+        throw new Error("静态仓库需要根目录下的 index.html 或唯一的 HTML 文件");
+    } else {
+      try {
+        await sb.commands.run(
+          nodePath +
+            "if [ -f pnpm-lock.yaml ]; then corepack pnpm install --frozen-lockfile && corepack pnpm run build; " +
+            "elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci --no-audit --no-fund && npm run build; " +
+            "else npm install --no-audit --no-fund && npm run build; fi",
+          {
+            cwd: sourceDir,
+            timeoutMs: 15 * 60_000,
+            onStdout: (data) => process.stdout.write(data),
+            onStderr: (data) => process.stderr.write(data),
+          },
+        );
+      } catch (error) {
+        throw new Error(`沙箱构建失败（退出码 ${error.exitCode ?? "未知"}）`);
+      }
+    }
+
+    const startCommand = nodePath + (isStatic
+      ? "exec node /tmp/protokit-sandbox-static.mjs"
+      : 'if node -e \'process.exit(require("./package.json").scripts?.start === "next start" ? 0 : 1)\'; ' +
+      `then exec npm start -- --hostname 127.0.0.1 --port ${appPort}; else exec npm start; fi`);
+    const app = await sb.commands.run(startCommand, {
+      cwd: sourceDir,
+      background: true,
+      timeoutMs: 0,
+      envs: {
+        ...(isStatic ? {} : config.env),
+        PORT: appPort,
+        DEPLOY_RUN_PORT: appPort,
+        HOST: "127.0.0.1",
+        HOSTNAME: "127.0.0.1",
+        NODE_ENV: "production",
+        NODE_OPTIONS: "--require=/tmp/protokit-sandbox-app-listen.cjs",
+      },
+    });
+    await sb.commands.run(nodePath + "node /tmp/protokit-sandbox-gate.mjs", {
+      background: true,
+      timeoutMs: 0,
+    });
+
+    const upstream = route({
+      sandboxId: sb.sandboxId,
+      metadata: { gitlabProjectId: String(job.gitlab_project_id) },
+    });
+    let startupError;
+    void app.wait().then(
+      ({ exitCode }) => {
+        startupError = `沙箱应用提前退出（退出码 ${exitCode}）`;
+      },
+      (error) => {
+        if (Number.isInteger(error.exitCode))
+          startupError = `沙箱应用启动失败（退出码 ${error.exitCode}）`;
+      },
+    );
+    let failure;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (startupError) throw new Error(startupError);
+      failure = await verifyUpstream(upstream, config.apiPath);
+      if (startupError) throw new Error(startupError);
+      if (!failure) return upstream;
+      if (attempt < 29) await delay(2000);
+    }
+    throw new Error(failure);
+  }
+
+  async function verifyUpstream(upstream, apiPath) {
+    const origin = `https://${upstream.host}`;
+    const endpoints = [
+      [origin.replace("https://3000-", `https://${appPort}-`) + (apiPath || "/"), "沙箱应用端口隔离", null],
+      [origin + "/", "沙箱首页", "text/html"],
+    ];
+    if (apiPath) endpoints.push([origin + apiPath, "沙箱 API", "application/json"]);
+    for (const [url, label, format] of endpoints) {
+      try {
+        const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3500) });
+        await res.body?.cancel();
+        if (format === null ? ![403, 404, 502, 503].includes(res.status) : !res.ok)
+          return `${label}探测失败（HTTP ${res.status}）`;
+        if (format && !res.headers.get("content-type")?.includes(format))
+          return `${label}探测失败（预期 ${format}）`;
+      } catch {
+        return `${label}探测失败（连接异常或超时）`;
+      }
+    }
+  }
+
+  return {
+    start,
+    async remove(deploymentId) {
+      for await (const info of instances()) {
+        if (info.metadata.deploymentId === deploymentId)
+          await Sandbox.kill(info.sandboxId, api);
+      }
+    },
+    async reconcile(active, ready, routes) {
+      for (const id of routes.keys()) if (!active.has(id)) routes.delete(id);
+      const seen = new Set();
+      for await (const info of instances()) {
+        const id = info.metadata.deploymentId;
+        if (!id) continue;
+        seen.add(id);
+        if (!active.has(id)) {
+          await Sandbox.kill(info.sandboxId, api);
+        } else if (
+          ready.has(id) &&
+          ["running", "paused"].includes(info.state)
+        ) {
+          if (info.state === "paused") {
+            await Sandbox.connect(info.sandboxId, {
+              ...api,
+              timeoutMs: sandboxLifetimeMs,
+            });
+          }
+          if (new Date(info.endAt).getTime() - Date.now() < renewWindowMs) {
+            await Sandbox.setTimeout(info.sandboxId, sandboxLifetimeMs, api);
+          }
+          routes.set(id, route(info));
+        }
+      }
+      for (const id of routes.keys())
+        if (ready.has(id) && !seen.has(id)) routes.delete(id);
+    },
+  };
+}

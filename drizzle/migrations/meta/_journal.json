@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1788002539137,
+      "tag": "0000_admin_roles_and_gitlab_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1788004810703,
+      "tag": "0001_gitlab_settings_app_credentials",
+      "breakpoints": true
+    }
+  ]
+}

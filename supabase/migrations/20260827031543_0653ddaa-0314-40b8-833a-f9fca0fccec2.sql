@@ -1,0 +1,2 @@
+create policy "own connection insert" on public.gitlab_connections for insert to authenticated with check (auth.uid() = user_id);
+create policy "own connection update" on public.gitlab_connections for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);

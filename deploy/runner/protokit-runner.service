@@ -1,0 +1,21 @@
+[Unit]
+Description=Protokit shared fullstack Runner
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=protokit-runner
+Group=protokit-runner
+SupplementaryGroups=docker
+WorkingDirectory=/opt/protokit
+EnvironmentFile=/etc/protokit-runner/worker.env
+StateDirectory=protokit-runner
+UMask=0077
+ExecStart=/usr/bin/flock --nonblock /var/lib/protokit-runner/worker.lock /usr/bin/node /opt/protokit/deploy/runner/worker.mjs
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

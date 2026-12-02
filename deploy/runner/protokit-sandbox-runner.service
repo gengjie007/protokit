@@ -1,0 +1,20 @@
+[Unit]
+Description=Protokit Sandbox publication backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=protokit-runner
+Group=protokit-runner
+WorkingDirectory=/opt/protokit
+EnvironmentFile=/etc/protokit-runner/worker.env
+Environment=RUNNER_BACKEND=sandbox
+StateDirectory=protokit-runner
+UMask=0077
+ExecStart=/usr/bin/flock --no-fork --nonblock /var/lib/protokit-runner/worker.lock /usr/bin/node /opt/protokit/deploy/runner/worker.mjs
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
