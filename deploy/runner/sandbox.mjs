@@ -256,7 +256,7 @@ export function createSandboxRuntime() {
           ready.has(id) &&
           ["running", "paused"].includes(info.state)
         ) {
-          if (new Date(info.endAt).getTime() - Date.now() < renewWindowMs) {
+          if (info.state === "running" && new Date(info.endAt).getTime() - Date.now() < renewWindowMs) {
             await Sandbox.setTimeout(info.sandboxId, sandboxLifetimeMs, api);
           }
           routes.set(id, route(info));

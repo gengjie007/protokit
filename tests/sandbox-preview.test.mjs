@@ -96,12 +96,15 @@ test("reconciliation leaves a ready sandbox paused until it receives traffic", a
         sandboxId: "idle",
         metadata: { protokitNamespace: "test", deploymentId: "ready" },
         state: "paused",
-        endAt: new Date(Date.now() + sandboxLifetimeMs),
+        endAt: new Date(Date.now() - 1_000),
       }];
     },
   }));
   const connect = t.mock.method(Sandbox, "connect", async () => {
     throw new Error("idle sandboxes must not be proactively resumed");
+  });
+  t.mock.method(Sandbox, "setTimeout", async () => {
+    throw new Error("paused sandboxes must not have their running timeout renewed");
   });
   const routes = new Map();
   await createSandboxRuntime().reconcile(new Set(["ready"]), new Set(["ready"]), routes);
