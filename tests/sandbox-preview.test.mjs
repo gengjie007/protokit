@@ -8,7 +8,7 @@ test("sandbox lifetime defaults to 365 days in SDK milliseconds", () => {
   assert.equal(sandboxLifetimeMs, 31_536_000_000);
 });
 
-test("sandbox passes the managed port to wrapper scripts and probes the preview", async (t) => {
+test("sandbox sends autoPause by default, passes the managed port and probes the preview", async (t) => {
   for (const [key, value] of Object.entries({
     RUNNER_SANDBOX_NAMESPACE: "test",
     RUNNER_SANDBOX_TEMPLATE: "test",
@@ -24,19 +24,33 @@ test("sandbox passes the managed port to wrapper scripts and probes the preview"
   }
 
   let appEnv;
-  t.mock.method(Sandbox, "betaCreate", async () => ({
-    sandboxId: "test",
-    files: { write: async () => {} },
-    commands: {
-      async run(_command, options) {
-        if (options.envs) appEnv = options.envs;
-        return { stdout: "node", wait: () => new Promise(() => {}) };
+  let createPayload;
+  const betaCreate = Sandbox.betaCreate.bind(Sandbox);
+  t.mock.method(Sandbox, "betaCreate", async (template, options) => {
+    await betaCreate(template, options);
+    return {
+      sandboxId: "test",
+      files: { write: async () => {} },
+      commands: {
+        async run(_command, options) {
+          if (options.envs) appEnv = options.envs;
+          return { stdout: "node", wait: () => new Promise(() => {}) };
+        },
       },
-    },
-  }));
+    };
+  });
 
   const urls = [];
-  t.mock.method(globalThis, "fetch", async (url) => {
+  t.mock.method(globalThis, "fetch", async (request) => {
+    const url = typeof request === "string" ? request : request.url;
+    if (url === "https://api.sandbox.example/sandboxes") {
+      createPayload = await request.json();
+      return new Response(JSON.stringify({
+        sandboxID: "test",
+        envdVersion: "0.6.13",
+        envdAccessToken: "test",
+      }), { headers: { "content-type": "application/json" } });
+    }
     urls.push(url);
     return url.startsWith("https://3001-")
       ? new Response(null, { status: 404 })
@@ -48,6 +62,9 @@ test("sandbox passes the managed port to wrapper scripts and probes the preview"
     fileURLToPath(import.meta.url),
     { env: { DEPLOY_RUN_PORT: "5000" } },
   );
+  assert.equal(createPayload.autoPause, true, "creation must pause instead of destroy on timeout");
+  assert.equal(createPayload.timeout, sandboxLifetimeMs / 1000);
+  assert.equal(createPayload.templateID, "test");
   assert.equal(appEnv.PORT, "3001");
   assert.equal(appEnv.DEPLOY_RUN_PORT, appEnv.PORT);
   assert.deepEqual(urls, [

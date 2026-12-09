@@ -72,6 +72,7 @@ export function createSandboxRuntime() {
     const sb = await Sandbox.betaCreate(template, {
       ...api,
       timeoutMs: sandboxLifetimeMs,
+      // SDK autoPause maps to the platform AutoPause=true (pause on timeout).
       autoPause: true,
       secure: true,
       metadata: {
