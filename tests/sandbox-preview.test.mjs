@@ -8,7 +8,7 @@ test("sandbox lifetime defaults to 365 days in SDK milliseconds", () => {
   assert.equal(sandboxLifetimeMs, 31_536_000_000);
 });
 
-test("sandbox sends autoPause by default, passes the managed port and probes the preview", async (t) => {
+test("sandbox sends autoPause and autoResume by default, passes the managed port and probes the preview", async (t) => {
   for (const [key, value] of Object.entries({
     RUNNER_SANDBOX_NAMESPACE: "test",
     RUNNER_SANDBOX_TEMPLATE: "test",
@@ -25,9 +25,9 @@ test("sandbox sends autoPause by default, passes the managed port and probes the
 
   let appEnv;
   let createPayload;
-  const betaCreate = Sandbox.betaCreate.bind(Sandbox);
-  t.mock.method(Sandbox, "betaCreate", async (template, options) => {
-    await betaCreate(template, options);
+  const create = Sandbox.create.bind(Sandbox);
+  t.mock.method(Sandbox, "create", async (template, options) => {
+    await create(template, options);
     return {
       sandboxId: "test",
       files: { write: async () => {} },
@@ -63,6 +63,7 @@ test("sandbox sends autoPause by default, passes the managed port and probes the
     { env: { DEPLOY_RUN_PORT: "5000" } },
   );
   assert.equal(createPayload.autoPause, true, "creation must pause instead of destroy on timeout");
+  assert.deepEqual(createPayload.autoResume, { enabled: true });
   assert.equal(createPayload.timeout, sandboxLifetimeMs / 1000);
   assert.equal(createPayload.templateID, "test");
   assert.equal(appEnv.PORT, "3001");
@@ -71,4 +72,39 @@ test("sandbox sends autoPause by default, passes the managed port and probes the
     "https://3001-test.sandbox.example/",
     "https://3000-test.sandbox.example/",
   ]);
+});
+
+test("reconciliation leaves a ready sandbox paused until it receives traffic", async (t) => {
+  for (const [key, value] of Object.entries({
+    RUNNER_SANDBOX_NAMESPACE: "test",
+    RUNNER_SANDBOX_TEMPLATE: "test",
+    E2B_DOMAIN: "sandbox.example",
+    E2B_API_KEY: "test",
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  t.mock.method(Sandbox, "list", () => ({
+    hasNext: true,
+    async nextItems() {
+      this.hasNext = false;
+      return [{
+        sandboxId: "idle",
+        metadata: { protokitNamespace: "test", deploymentId: "ready" },
+        state: "paused",
+        endAt: new Date(Date.now() + sandboxLifetimeMs),
+      }];
+    },
+  }));
+  const connect = t.mock.method(Sandbox, "connect", async () => {
+    throw new Error("idle sandboxes must not be proactively resumed");
+  });
+  const routes = new Map();
+  await createSandboxRuntime().reconcile(new Set(["ready"]), new Set(["ready"]), routes);
+  assert.equal(connect.mock.callCount(), 0);
+  assert.equal(routes.get("ready").id, "idle");
 });

@@ -69,11 +69,10 @@ export function createSandboxRuntime() {
     if ((await stat(archive)).size > maxArchiveBytes)
       throw new Error("Sandbox source archive exceeds 100 MiB");
 
-    const sb = await Sandbox.betaCreate(template, {
+    const sb = await Sandbox.create(template, {
       ...api,
       timeoutMs: sandboxLifetimeMs,
-      // SDK autoPause maps to the platform AutoPause=true (pause on timeout).
-      autoPause: true,
+      lifecycle: { onTimeout: "pause", autoResume: true },
       secure: true,
       metadata: {
         protokitNamespace: namespace,
@@ -257,12 +256,6 @@ export function createSandboxRuntime() {
           ready.has(id) &&
           ["running", "paused"].includes(info.state)
         ) {
-          if (info.state === "paused") {
-            await Sandbox.connect(info.sandboxId, {
-              ...api,
-              timeoutMs: sandboxLifetimeMs,
-            });
-          }
           if (new Date(info.endAt).getTime() - Date.now() < renewWindowMs) {
             await Sandbox.setTimeout(info.sandboxId, sandboxLifetimeMs, api);
           }

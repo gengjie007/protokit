@@ -1,3 +1,4 @@
+import { sandboxPreviewResponse } from "./sandbox-preview.server";
 import { contentTypeFor } from "./mime";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
@@ -39,6 +40,7 @@ export async function servePreview(
       if (error || !data || !/^[a-z0-9-]+$/.test(data))
         return notFound("全栈预览暂不可用。");
       target = `3000-${data}.${sandboxDomain}`;
+      return sandboxPreviewResponse(new URL(`https://${target}/${path}${search}`));
     } else {
       target = `${project.current_deployment_id}.${previewDomain()}`;
     }

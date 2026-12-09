@@ -80,7 +80,7 @@ RUNNER_SANDBOX_TEMPLATE=<资源组可用的 Linux 代码沙箱模板 ID>
 
 沙箱预览默认凭链接直接访问。网络可达时，打开地址即可访问页面、资源和 API。自建 HTTPS 网关与平台直连地址均沿用同一规则，应用自身的登录和 Authorization 请求头照常工作。Worker 将应用声明的 3001 端口转换为沙箱内 Unix socket，沙箱内代理监听 TCP 3000。Worker 在激活前检查匿名 HTML、JSON API 与内部端口隔离。现有实例若仍使用旧的认证代理，需要重新发布才能使用新的默认规则。自建网关可暂时保留 `RUNNER_SANDBOX_PREVIEW_SECRET` 访问旧版本。
 
-沙箱创建请求默认 365 天，开启到期暂停，对应控制台的「超时自动销毁：否」。Worker 对仍需服务的版本在余量不足 24 小时后续期，并根据队列的旧版回收窗口删除不再保留的沙箱。持久化数据仍由应用的外部数据服务承担。Node 22 基础模板可避免临时下载安装，缺少 Node 22 时，可通过 `RUNNER_SANDBOX_NODE_ARCHIVE` 由 Worker 上传官方 Node.js 22.23.2 Linux x64 归档（`node-v22.23.2-linux-x64.tar.xz`），其 SHA-256 由 Worker 校验。沙箱后端首版源码归档上限为 100 MiB。
+沙箱创建请求默认 365 天，默认开启到期暂停和访问自动唤醒（`lifecycle: { onTimeout: "pause", autoResume: true }`）。Worker 保留暂停实例，收到访问后由沙箱网关唤醒；平台分享入口会等待首页就绪并重试临时错误，超过等待窗口时显示自动重试页面。Worker 对仍需服务的版本在余量不足 24 小时后续期，并根据队列的旧版回收窗口删除不再保留的沙箱。持久化数据仍由应用的外部数据服务承担。Node 22 基础模板可避免临时下载安装，缺少 Node 22 时，可通过 `RUNNER_SANDBOX_NODE_ARCHIVE` 由 Worker 上传官方 Node.js 22.23.2 Linux x64 归档（`node-v22.23.2-linux-x64.tar.xz`），其 SHA-256 由 Worker 校验。沙箱后端首版源码归档上限为 100 MiB。
 
 正式切换前，在隔离队列配置真实仓库和 API 探测路径，依次验证首次发布、无凭据访问页面和 API、内部端口隔离、Push 更新、失败保留上一版和超过 24 小时后的同实例续期。已有 Docker 版本需要作为独立切换事项处理，避免单个队列中不同 Worker 争抢任务。详见 [智汇云沙箱替代方案](智汇云沙箱替代方案.md)。
 
