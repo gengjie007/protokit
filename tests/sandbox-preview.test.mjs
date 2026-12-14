@@ -23,6 +23,8 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
     });
   }
 
+  const writes = [];
+  const commands = [];
   let startCommand;
   let buildCommand;
   let appEnv;
@@ -32,9 +34,10 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
     await create(template, options);
     return {
       sandboxId: "test",
-      files: { write: async () => {} },
+      files: { write: async (path) => writes.push(path) },
       commands: {
         async run(_command, options) {
+          commands.push({ command: _command, cwd: options.cwd });
           if (_command.includes("pnpm-lock.yaml")) buildCommand = _command;
           if (options.envs) {
             startCommand = _command;
@@ -72,9 +75,14 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
   assert.deepEqual(createPayload.autoResume, { enabled: true });
   assert.equal(createPayload.timeout, sandboxLifetimeMs / 1000);
   assert.equal(createPayload.templateID, "test");
-  assert.match(buildCommand, /corepack enable --install-directory \/tmp\/protokit-node\/bin pnpm && pnpm install --frozen-lockfile && pnpm run build/);
+  assert.ok(writes.includes("/var/tmp/protokit-source.tar.gz"));
+  assert.ok(commands.some(({ command }) =>
+    command.includes("tar -xzf /var/tmp/protokit-source.tar.gz --strip-components=1 -C /var/tmp/protokit-source")
+  ));
+  assert.match(buildCommand, /corepack enable --install-directory \/var\/tmp\/protokit-node\/bin pnpm && pnpm install --frozen-lockfile && pnpm run build/);
   for (const command of [buildCommand, startCommand]) {
-    assert.ok(command.startsWith("export PATH=/tmp/protokit-node/bin:$PATH; "));
+    assert.equal(commands.find((run) => run.command === command)?.cwd, "/var/tmp/protokit-source");
+    assert.ok(command.startsWith("export PATH=/var/tmp/protokit-node/bin:$PATH; "));
   }
   assert.equal(appEnv.PORT, "3001");
   assert.equal(appEnv.DEPLOY_RUN_PORT, appEnv.PORT);

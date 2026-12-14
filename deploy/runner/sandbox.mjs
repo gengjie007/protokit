@@ -7,8 +7,9 @@ export const sandboxLifetimeMs = 365 * 24 * 60 * 60_000;
 const renewWindowMs = 24 * 60 * 60_000;
 const maxArchiveBytes = 100 * 1024 ** 2;
 const appPort = "3001";
-const sourceDir = "/tmp/protokit-source";
-const nodePath = "export PATH=/tmp/protokit-node/bin:$PATH; ";
+// The sandbox mounts /tmp as tmpfs. Keep the project and Node runtime on disk.
+const sourceDir = "/var/tmp/protokit-source";
+const nodePath = "export PATH=/var/tmp/protokit-node/bin:$PATH; ";
 const nodeArchiveSha256 =
   "d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307";
 const nodeVersionCheck =
@@ -83,7 +84,7 @@ export function createSandboxRuntime() {
     });
     const payload = await readFile(archive);
     await sb.files.write(
-      "/tmp/protokit-source.tar.gz",
+      "/var/tmp/protokit-source.tar.gz",
       payload.buffer.slice(
         payload.byteOffset,
         payload.byteOffset + payload.byteLength,
@@ -101,7 +102,7 @@ export function createSandboxRuntime() {
       ),
     );
     await sb.commands.run(
-      "mkdir -p /tmp/protokit-source && tar -xzf /tmp/protokit-source.tar.gz --strip-components=1 -C /tmp/protokit-source && unlink /tmp/protokit-source.tar.gz",
+      "mkdir -p /var/tmp/protokit-source && tar -xzf /var/tmp/protokit-source.tar.gz --strip-components=1 -C /var/tmp/protokit-source && unlink /var/tmp/protokit-source.tar.gz",
       { timeoutMs: 120_000 },
     );
     try {
@@ -120,12 +121,12 @@ export function createSandboxRuntime() {
       if (digest(node).toString("hex") !== nodeArchiveSha256)
         throw new Error("Node.js runtime archive checksum mismatch");
       await sb.files.write(
-        "/tmp/protokit-node.tar.xz",
+        "/var/tmp/protokit-node.tar.xz",
         node.buffer.slice(node.byteOffset, node.byteOffset + node.byteLength),
       );
       await sb.commands.run(
-        'test "$(uname -m)" = x86_64 && mkdir -p /tmp/protokit-node && ' +
-          "tar -xJf /tmp/protokit-node.tar.xz --strip-components=1 -C /tmp/protokit-node && unlink /tmp/protokit-node.tar.xz",
+        'test "$(uname -m)" = x86_64 && mkdir -p /var/tmp/protokit-node && ' +
+          "tar -xJf /var/tmp/protokit-node.tar.xz --strip-components=1 -C /var/tmp/protokit-node && unlink /var/tmp/protokit-node.tar.xz",
         { timeoutMs: 90_000 },
       );
       await sb.commands.run(nodePath + nodeVersionCheck, { timeoutMs: 10_000 });
@@ -151,8 +152,8 @@ export function createSandboxRuntime() {
       try {
         await sb.commands.run(
           nodePath +
-            "if [ -f pnpm-lock.yaml ]; then mkdir -p /tmp/protokit-node/bin && " +
-            "corepack enable --install-directory /tmp/protokit-node/bin pnpm && pnpm install --frozen-lockfile && pnpm run build; " +
+            "if [ -f pnpm-lock.yaml ]; then mkdir -p /var/tmp/protokit-node/bin && " +
+            "corepack enable --install-directory /var/tmp/protokit-node/bin pnpm && pnpm install --frozen-lockfile && pnpm run build; " +
             "elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci --no-audit --no-fund && npm run build; " +
             "else npm install --no-audit --no-fund && npm run build; fi",
           {
