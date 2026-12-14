@@ -151,7 +151,8 @@ export function createSandboxRuntime() {
       try {
         await sb.commands.run(
           nodePath +
-            "if [ -f pnpm-lock.yaml ]; then corepack pnpm install --frozen-lockfile && corepack pnpm run build; " +
+            "if [ -f pnpm-lock.yaml ]; then mkdir -p /tmp/protokit-node/bin && " +
+            "corepack enable --install-directory /tmp/protokit-node/bin pnpm && pnpm install --frozen-lockfile && pnpm run build; " +
             "elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci --no-audit --no-fund && npm run build; " +
             "else npm install --no-audit --no-fund && npm run build; fi",
           {

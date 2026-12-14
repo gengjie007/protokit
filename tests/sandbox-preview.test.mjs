@@ -23,6 +23,8 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
     });
   }
 
+  let startCommand;
+  let buildCommand;
   let appEnv;
   let createPayload;
   const create = Sandbox.create.bind(Sandbox);
@@ -33,7 +35,11 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
       files: { write: async () => {} },
       commands: {
         async run(_command, options) {
-          if (options.envs) appEnv = options.envs;
+          if (_command.includes("pnpm-lock.yaml")) buildCommand = _command;
+          if (options.envs) {
+            startCommand = _command;
+            appEnv = options.envs;
+          }
           return { stdout: "node", wait: () => new Promise(() => {}) };
         },
       },
@@ -66,6 +72,10 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
   assert.deepEqual(createPayload.autoResume, { enabled: true });
   assert.equal(createPayload.timeout, sandboxLifetimeMs / 1000);
   assert.equal(createPayload.templateID, "test");
+  assert.match(buildCommand, /corepack enable --install-directory \/tmp\/protokit-node\/bin pnpm && pnpm install --frozen-lockfile && pnpm run build/);
+  for (const command of [buildCommand, startCommand]) {
+    assert.ok(command.startsWith("export PATH=/tmp/protokit-node/bin:$PATH; "));
+  }
   assert.equal(appEnv.PORT, "3001");
   assert.equal(appEnv.DEPLOY_RUN_PORT, appEnv.PORT);
   assert.deepEqual(urls, [
