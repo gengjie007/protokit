@@ -48,7 +48,7 @@ test("readiness has a bounded wait", async (t) => {
   );
 });
 
-test("a slow wake displays an automatic retry page instead of redirecting to an error", async (t) => {
+test("a timed out wake stops automatic retries", async (t) => {
   let clock = 0;
   t.mock.method(Date, "now", () => (clock += 30_000));
   t.mock.method(
@@ -60,8 +60,49 @@ test("a slow wake displays an automatic retry page instead of redirecting to an 
     new URL("https://slow.example/"),
   );
   assert.equal(response.status, 503);
-  assert.equal(response.headers.get("retry-after"), "2");
+  assert.equal(response.headers.get("retry-after"), null);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(response.headers.get("location"), null);
-  assert.match(await response.text(), /http-equiv="refresh" content="2"/);
+  const html = await response.text();
+  assert.doesNotMatch(html, /http-equiv="refresh"/);
+  assert.match(html, /未就绪/);
+});
+
+test("failed placement retries through Runner, then verifies the homepage before redirecting", async (t) => {
+  const previous = process.env;
+  process.env = { ...previous, RUNNER_WAKE_ORIGIN: "http://runner:8788", RUNNER_CONTROL_SECRET: "test" };
+  t.after(() => { process.env = previous; });
+  let wakes = 0;
+  let probes = 0;
+  t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+    if (url.origin === "http://runner:8788") {
+      assert.equal(url.pathname, "/wake/test");
+      assert.equal(options.method, "POST");
+      assert.equal(new Headers(options.headers).get("authorization"), "Bearer test");
+      return new Response(null, { status: ++wakes === 1 ? 503 : 204 });
+    }
+    assert.equal(options.headers, undefined);
+    probes++;
+    return new Response(null, { status: wakes === 2 ? 200 : 502 });
+  });
+  const target = new URL("https://3000-test.sandbox.example/a?b=1");
+  const response = await sandboxPreviewResponse(target);
+  assert.equal(response.headers.get("location"), target.href);
+  assert.equal(wakes, 2);
+  assert.ok(probes >= 2);
+});
+
+test("persistent placement failures stop after three active attempts", async (t) => {
+  const previous = process.env;
+  process.env = { ...previous, RUNNER_WAKE_ORIGIN: "http://runner:8788", RUNNER_CONTROL_SECRET: "test" };
+  t.after(() => { process.env = previous; });
+  let wakes = 0;
+  let probes = 0;
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    if (url.origin === "http://runner:8788") wakes++;
+    else if (++probes === 13) return new Response("ready");
+    return new Response(null, { status: 503 });
+  });
+  assert.equal(await waitForSandboxPreview("https://3000-limit.sandbox.example"), true);
+  assert.equal(wakes, 3);
 });

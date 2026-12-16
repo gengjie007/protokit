@@ -252,6 +252,13 @@ export function createSandboxRuntime() {
 
   return {
     start,
+    async wake(id) {
+      const info = await Sandbox.getInfo(id, { ...api, requestTimeoutMs: 2500 });
+      if (!owned(info)) return false;
+      if (info.state === "paused")
+        await Sandbox.connect(id, { ...api, timeoutMs: sandboxLifetimeMs, requestTimeoutMs: 20_000 });
+      return true;
+    },
     async remove(deploymentId) {
       for await (const info of instances()) {
         if (info.metadata.deploymentId === deploymentId)

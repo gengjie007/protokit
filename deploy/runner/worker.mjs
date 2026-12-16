@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
@@ -594,6 +595,26 @@ async function deploy(job) {
     clearInterval(heartbeat);
     if (temp) await rm(temp, { recursive: true, force: true });
   }
+}
+
+const wakeBind = process.env.RUNNER_WAKE_BIND;
+const controlSecret = process.env.RUNNER_CONTROL_SECRET;
+if (sandbox && wakeBind && controlSecret) {
+  const expected = Buffer.from("Bearer " + controlSecret);
+  createServer(async (req, res) => {
+    const supplied = Buffer.from(req.headers.authorization ?? "");
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+      return res.writeHead(403).end();
+    const id = /^\/wake\/([a-z0-9-]+)$/.exec(req.url)?.[1];
+    if (req.method !== "POST" || !id || !Array.from(routes.values()).some((route) => route.id === id))
+      return res.writeHead(404).end();
+    try {
+      res.writeHead(await sandbox.wake(id) ? 204 : 404).end();
+    } catch (error) {
+      console.warn("Sandbox wake failed", id, error.name);
+      res.writeHead(503).end();
+    }
+  }).listen(8788, wakeBind);
 }
 
 createServer((req, res) => {

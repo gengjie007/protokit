@@ -163,3 +163,22 @@ test("reconciliation leaves a ready sandbox paused until it receives traffic", a
   assert.equal(connect.mock.callCount(), 0);
   assert.equal(routes.get("ready").id, "idle");
 });
+
+test("wake connects only paused sandboxes in this namespace", async (t) => {
+  const previous = process.env;
+  process.env = { ...previous, RUNNER_SANDBOX_NAMESPACE: "test", RUNNER_SANDBOX_TEMPLATE: "test",
+    E2B_DOMAIN: "sandbox.example", E2B_API_KEY: "test" };
+  t.after(() => { process.env = previous; });
+  t.mock.method(Sandbox, "getInfo", async (id) => ({
+    state: id === "running" ? "running" : "paused",
+    metadata: { protokitNamespace: id === "foreign" ? "other" : "test" },
+  }));
+  const connect = t.mock.method(Sandbox, "connect", async () => {});
+  const runtime = createSandboxRuntime();
+  assert.equal(await runtime.wake("foreign"), false);
+  assert.equal(await runtime.wake("running"), true);
+  assert.equal(await runtime.wake("paused"), true);
+  assert.equal(connect.mock.callCount(), 1);
+  assert.equal(connect.mock.calls[0].arguments[0], "paused");
+  assert.equal(connect.mock.calls[0].arguments[1].timeoutMs, sandboxLifetimeMs);
+});
