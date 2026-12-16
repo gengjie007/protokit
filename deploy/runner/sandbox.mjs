@@ -1,6 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { failureSummary } from "./sandbox-errors.mjs";
 import { Sandbox } from "e2b";
 
 export const sandboxLifetimeMs = 365 * 24 * 60 * 60_000;
@@ -136,19 +137,8 @@ export function createSandboxRuntime() {
       { cwd: sourceDir, timeoutMs: 10_000 },
     );
     const isStatic = projectType.stdout.trim() === "static";
-    if (isStatic) {
-      if (config.apiPath) throw new Error("静态仓库无法提供配置的 API");
-      await sb.files.write(
-        "/tmp/protokit-sandbox-static.mjs",
-        await readFile(new URL("./sandbox-static.mjs", import.meta.url), "utf8"),
-      );
-      const entry = await sb.commands.run(nodePath + "node /tmp/protokit-sandbox-static.mjs --check", {
-        cwd: sourceDir,
-        timeoutMs: 10_000,
-      });
-      if (!entry.stdout.trim())
-        throw new Error("静态仓库需要根目录下的 index.html 或唯一的 HTML 文件");
-    } else {
+    let nextExport = false;
+    if (!isStatic) {
       try {
         await sb.commands.run(
           nodePath +
@@ -164,20 +154,43 @@ export function createSandboxRuntime() {
           },
         );
       } catch (error) {
-        throw new Error(`沙箱构建失败（退出码 ${error.exitCode ?? "未知"}）`);
+        const stage = Number.isInteger(error.exitCode) ? `沙箱构建失败（退出码 ${error.exitCode}）` : "沙箱构建失败";
+        throw new Error(failureSummary(stage, error));
       }
+      const output = await sb.commands.run(
+        "if [ -f .next/export-detail.json ] && [ ! -L out ] && [ -f out/index.html ] && [ -d out/_next ]; then " +
+          `node -e 'const detail = require("./.next/export-detail.json"); if (detail.success && detail.outDirectory === process.cwd() + "/out" && require("./package.json").scripts?.start === "next start") console.log("export")'; fi`,
+        { cwd: sourceDir, timeoutMs: 10_000 },
+      );
+      nextExport = output.stdout.trim() === "export";
     }
 
-    const startCommand = nodePath + (isStatic
-      ? "exec node /tmp/protokit-sandbox-static.mjs"
+    const serveStatic = isStatic || nextExport;
+    const appDir = nextExport ? sourceDir + "/out" : sourceDir;
+    if (serveStatic) {
+      if (config.apiPath) throw new Error("静态仓库无法提供配置的 API");
+      await sb.files.write(
+        "/tmp/protokit-sandbox-static.mjs",
+        await readFile(new URL("./sandbox-static.mjs", import.meta.url), "utf8"),
+      );
+      const entry = await sb.commands.run(nodePath + "node /tmp/protokit-sandbox-static.mjs --check", {
+        cwd: appDir,
+        timeoutMs: 10_000,
+      });
+      if (!entry.stdout.trim())
+        throw new Error("静态仓库需要根目录下的 index.html 或唯一的 HTML 文件");
+    }
+
+    const startCommand = nodePath + (serveStatic
+      ? "exec node /tmp/protokit-sandbox-static.mjs" + (nextExport ? " --next-export" : "")
       : 'if node -e \'process.exit(require("./package.json").scripts?.start === "next start" ? 0 : 1)\'; ' +
       `then exec npm start -- --hostname 127.0.0.1 --port ${appPort}; else exec npm start; fi`);
     const app = await sb.commands.run(startCommand, {
-      cwd: sourceDir,
+      cwd: appDir,
       background: true,
       timeoutMs: 0,
       envs: {
-        ...(isStatic ? {} : config.env),
+        ...(serveStatic ? {} : config.env),
         PORT: appPort,
         DEPLOY_RUN_PORT: appPort,
         HOST: "127.0.0.1",
@@ -197,12 +210,12 @@ export function createSandboxRuntime() {
     });
     let startupError;
     void app.wait().then(
-      ({ exitCode }) => {
-        startupError = `沙箱应用提前退出（退出码 ${exitCode}）`;
+      (result) => {
+        startupError = failureSummary(`沙箱应用提前退出（退出码 ${result.exitCode}）`, result);
       },
       (error) => {
         if (Number.isInteger(error.exitCode))
-          startupError = `沙箱应用启动失败（退出码 ${error.exitCode}）`;
+          startupError = failureSummary(`沙箱应用启动失败（退出码 ${error.exitCode}）`, error);
       },
     );
     let failure;
@@ -213,7 +226,7 @@ export function createSandboxRuntime() {
       if (!failure) return upstream;
       if (attempt < 29) await delay(2000);
     }
-    throw new Error(failure);
+    throw new Error(failureSummary(failure, app));
   }
 
   async function verifyUpstream(upstream, apiPath) {

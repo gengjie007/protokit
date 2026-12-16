@@ -3,6 +3,7 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 
+const nextExport = process.argv.includes("--next-export");
 const root = await realpath(process.cwd());
 const files = await readdir(root, { withFileTypes: true });
 const pages = files
@@ -34,6 +35,8 @@ const contentTypes = {
   ".woff2": "font/woff2",
 };
 
+if (nextExport) contentTypes[".txt"] = "text/plain; charset=utf-8";
+
 if (process.argv.includes("--check")) {
   console.log(entry);
 } else {
@@ -49,7 +52,12 @@ if (process.argv.includes("--check")) {
       const parts = path.split("/").filter(Boolean);
       if (parts.some((part) => part.startsWith("."))) throw new Error("Hidden path");
 
-      const relative = parts.length ? parts.join("/") : entry;
+      let relative = parts.length ? parts.join("/") : entry;
+      if (nextExport && !extname(relative)) {
+        relative += (await stat(resolve(root, relative)).catch(() => null))?.isDirectory()
+          ? "/index.html"
+          : ".html";
+      }
       const type = contentTypes[extname(relative).toLowerCase()];
       if (!type) throw new Error("Unsupported asset");
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Sandbox } from "e2b";
+import { CommandExitError, Sandbox } from "e2b";
 import { createSandboxRuntime, sandboxLifetimeMs } from "../deploy/runner/sandbox.mjs";
 
 test("sandbox lifetime defaults to 365 days in SDK milliseconds", () => {
@@ -23,6 +23,8 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
     });
   }
 
+  let exported = false;
+  let failedStage;
   const writes = [];
   const commands = [];
   let startCommand;
@@ -37,6 +39,11 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
       files: { write: async (path) => writes.push(path) },
       commands: {
         async run(_command, options) {
+          if (failedStage === "build" && _command.includes("pnpm-lock.yaml"))
+            throw new CommandExitError({ exitCode: 1, stdout: "src/view.ts:8:4 - error TS2322: not assignable to type", stderr: "token=secret" });
+          if (failedStage === "start" && options.envs)
+            return { wait: async () => { throw new CommandExitError({ exitCode: 1, stderr: "Error: listen EADDRINUSE", stdout: "" }); } };
+          if (exported && _command.includes(".next/export-detail.json")) return { stdout: "export\n" };
           commands.push({ command: _command, cwd: options.cwd });
           if (_command.includes("pnpm-lock.yaml")) buildCommand = _command;
           if (options.envs) {
@@ -84,12 +91,39 @@ test("sandbox sends autoPause and autoResume by default, passes the managed port
     assert.equal(commands.find((run) => run.command === command)?.cwd, "/var/tmp/protokit-source");
     assert.ok(command.startsWith("export PATH=/var/tmp/protokit-node/bin:$PATH; "));
   }
+  assert.match(startCommand, /npm start/);
   assert.equal(appEnv.PORT, "3001");
   assert.equal(appEnv.DEPLOY_RUN_PORT, appEnv.PORT);
   assert.deepEqual(urls, [
     "https://3001-test.sandbox.example/",
     "https://3000-test.sandbox.example/",
   ]);
+
+  await t.test("report the failing phase and diagnostic without raw output", async () => {
+    const run = () => createSandboxRuntime().start(
+      { deployment_id: "failure", sha: "test", gitlab_project_id: 1 },
+      fileURLToPath(import.meta.url),
+      { env: {} },
+    );
+    failedStage = "build";
+    await assert.rejects(run, { message: "沙箱构建失败（退出码 1） · src/view.ts:8:4 TS2322 TypeScript 类型不匹配" });
+    failedStage = "start";
+    await assert.rejects(run, /沙箱应用启动失败.*端口.*EADDRINUSE/);
+    failedStage = undefined;
+  });
+
+  await t.test("serve a Next static export from out without starting npm", async () => {
+    exported = true;
+    await createSandboxRuntime().start(
+      { deployment_id: "export", sha: "test", gitlab_project_id: 1 },
+      fileURLToPath(import.meta.url),
+      { env: { SERVER_ONLY: "test" } },
+    );
+    assert.ok(writes.includes("/tmp/protokit-sandbox-static.mjs"));
+    assert.match(startCommand, /sandbox-static\.mjs --next-export$/);
+    assert.equal(commands.find((run) => run.command === startCommand)?.cwd, "/var/tmp/protokit-source/out");
+    assert.equal(appEnv.SERVER_ONLY, undefined);
+  });
 });
 
 test("reconciliation leaves a ready sandbox paused until it receives traffic", async (t) => {
