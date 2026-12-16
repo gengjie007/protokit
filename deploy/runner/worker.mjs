@@ -140,22 +140,31 @@ async function resolvePort(id) {
 
 async function reconcile() {
   if (sandbox && Date.now() - lastSandboxReconcile < 15_000) return;
-  const active = new Set(
-    (await rpc("sweep_runner_jobs")).map((job) => job.deployment_id),
-  );
   if (sandbox) {
-    const { data, error } = active.size
-      ? await client
-          .from("deployments")
-          .select("id")
-          .eq("status", "ready")
-          .in("id", [...active])
-      : { data: [], error: null };
-    if (error) throw new Error(error.message);
-    await sandbox.reconcile(active, new Set(data.map(({ id }) => id)), routes);
+    const jobs = await rpc("retained_sandboxes");
+    const ready = jobs.filter((job) => job.state === "ready");
+    const states = await sandbox.reconcile(new Set(jobs.map(j => j.id)), new Set(ready.map(j => j.id)), routes);
+    for (const job of ready) {
+      let state = states.get(job.id);
+      if (!state && job.sandbox)
+        state = await sandbox.missingState(job.sandbox);
+      if (state && state !== job.runtime) {
+        const { error } = await client.from("deployments").update({ runtime_state: state }).eq("id", job.id);
+        if (error) throw error;
+      }
+    }
     lastSandboxReconcile = Date.now();
+    for (const { id, paths } of await rpc("pending_deployment_files")) {
+      if (paths.length) {
+        const { error } = await client.storage.from("prototypes").remove(paths);
+        if (error) console.warn("Storage cleanup will retry", id);
+      } else {
+        await client.from("deployment_cleanup").delete().eq("deployment_id", id);
+      }
+    }
     return;
   }
+  const active = new Set((await rpc("sweep_runner_jobs")).map(job => job.deployment_id));
   const containers = await docker([
     "ps",
     "-a",
@@ -291,7 +300,7 @@ async function fetchSource(job, token, directory, archive) {
       "--depth=1",
       "--no-tags",
       remote.href,
-      `refs/heads/${job.branch}`,
+      job.is_preview ? job.sha : `refs/heads/${job.branch}`,
     ],
     {
       ...options,
@@ -490,7 +499,7 @@ async function deploy(job) {
 
     const token = config.token || (await boundGitlabToken(job));
     await removeDeployment(id);
-    await checkHead(job, token);
+    if (!job.is_preview) await checkHead(job, token);
     temp = await mkdtemp(join(workDir, "build-"));
     const archive = join(temp, "source.tar.gz");
     await fetchSource(job, token, temp, archive);
@@ -556,7 +565,7 @@ async function deploy(job) {
       routes.set(id, await resolvePort(id));
       await probe(id, config.apiPath);
     }
-    await checkHead(job, token);
+    if (!job.is_preview) await checkHead(job, token);
     if (sandboxRoute && process.env.RUNNER_SANDBOX_DIRECT_DOMAIN) {
       const { data, error } = await client
         .from("runner_jobs")

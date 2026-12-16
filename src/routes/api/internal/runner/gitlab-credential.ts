@@ -30,7 +30,7 @@ export const Route = createFileRoute("/api/internal/runner/gitlab-credential")({
         const { data: job, error } = await supabaseAdmin
           .from("runner_jobs")
           .select(
-            "project_id,binding_id,gitlab_origin,gitlab_project_id,branch",
+            "project_id,binding_id,gitlab_origin,gitlab_project_id,branch,is_preview",
           )
           .eq("deployment_id", input.data.deploymentId)
           .eq("lease_id", input.data.leaseId)
@@ -42,16 +42,20 @@ export const Route = createFileRoute("/api/internal/runner/gitlab-credential")({
 
         const { data: project, error: projectError } = await supabaseAdmin
           .from("projects")
-          .select("user_id")
+          .select("user_id,runner_target_id,gitlab_branch")
           .eq("id", job.project_id)
           .eq("site_type", "fullstack")
           .eq("runner_binding_id", job.binding_id)
-          .eq("runner_target_id", input.data.deploymentId)
           .eq("gitlab_project_id", job.gitlab_project_id)
-          .eq("gitlab_branch", job.branch)
           .maybeSingle();
         if (projectError) return new Response(null, { status: 503 });
-        if (!project) return new Response(null, { status: 404 });
+        if (
+          !project ||
+          (!job.is_preview &&
+            (project.runner_target_id !== input.data.deploymentId ||
+              project.gitlab_branch !== job.branch))
+        )
+          return new Response(null, { status: 404 });
 
         const { getAccessToken, gitlabBaseUrl } =
           await import("@/lib/gitlab/api.server");

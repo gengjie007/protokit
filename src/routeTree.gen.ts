@@ -29,6 +29,8 @@ import { Route as ApiPublicSsoCallbackRouteImport } from './routes/api/public/ss
 import { Route as ApiPublicSsoConsumeRouteImport } from './routes/api/public/sso/consume'
 import { Route as ApiPublicSsoStartRouteImport } from './routes/api/public/sso/start'
 import { Route as ApiPublicWebhooksGitlabRouteImport } from './routes/api/public/webhooks/gitlab'
+import { Route as VSlugDeploymentIdIndexRouteImport } from './routes/v.$slug.$deploymentId.index'
+import { Route as VSlugDeploymentIdSplatRouteImport } from './routes/v.$slug.$deploymentId.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -133,6 +135,16 @@ const ApiPublicWebhooksGitlabRoute = ApiPublicWebhooksGitlabRouteImport.update({
   path: '/api/public/webhooks/gitlab',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VSlugDeploymentIdIndexRoute = VSlugDeploymentIdIndexRouteImport.update({
+  id: '/v/$slug/$deploymentId/',
+  path: '/v/$slug/$deploymentId/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VSlugDeploymentIdSplatRoute = VSlugDeploymentIdSplatRouteImport.update({
+  id: '/v/$slug/$deploymentId/$',
+  path: '/v/$slug/$deploymentId/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -154,6 +166,8 @@ export interface FileRoutesByFullPath {
   '/api/public/sso/consume': typeof ApiPublicSsoConsumeRoute
   '/api/public/sso/start': typeof ApiPublicSsoStartRoute
   '/api/public/webhooks/gitlab': typeof ApiPublicWebhooksGitlabRoute
+  '/v/$slug/$deploymentId/$': typeof VSlugDeploymentIdSplatRoute
+  '/v/$slug/$deploymentId/': typeof VSlugDeploymentIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -175,6 +189,8 @@ export interface FileRoutesByTo {
   '/api/public/sso/consume': typeof ApiPublicSsoConsumeRoute
   '/api/public/sso/start': typeof ApiPublicSsoStartRoute
   '/api/public/webhooks/gitlab': typeof ApiPublicWebhooksGitlabRoute
+  '/v/$slug/$deploymentId/$': typeof VSlugDeploymentIdSplatRoute
+  '/v/$slug/$deploymentId': typeof VSlugDeploymentIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -198,6 +214,8 @@ export interface FileRoutesById {
   '/api/public/sso/consume': typeof ApiPublicSsoConsumeRoute
   '/api/public/sso/start': typeof ApiPublicSsoStartRoute
   '/api/public/webhooks/gitlab': typeof ApiPublicWebhooksGitlabRoute
+  '/v/$slug/$deploymentId/$': typeof VSlugDeploymentIdSplatRoute
+  '/v/$slug/$deploymentId/': typeof VSlugDeploymentIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -221,6 +239,8 @@ export interface FileRouteTypes {
     | '/api/public/sso/consume'
     | '/api/public/sso/start'
     | '/api/public/webhooks/gitlab'
+    | '/v/$slug/$deploymentId/$'
+    | '/v/$slug/$deploymentId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -242,6 +262,8 @@ export interface FileRouteTypes {
     | '/api/public/sso/consume'
     | '/api/public/sso/start'
     | '/api/public/webhooks/gitlab'
+    | '/v/$slug/$deploymentId/$'
+    | '/v/$slug/$deploymentId'
   id:
     | '__root__'
     | '/'
@@ -264,6 +286,8 @@ export interface FileRouteTypes {
     | '/api/public/sso/consume'
     | '/api/public/sso/start'
     | '/api/public/webhooks/gitlab'
+    | '/v/$slug/$deploymentId/$'
+    | '/v/$slug/$deploymentId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -284,6 +308,8 @@ export interface RootRouteChildren {
   ApiPublicSsoConsumeRoute: typeof ApiPublicSsoConsumeRoute
   ApiPublicSsoStartRoute: typeof ApiPublicSsoStartRoute
   ApiPublicWebhooksGitlabRoute: typeof ApiPublicWebhooksGitlabRoute
+  VSlugDeploymentIdSplatRoute: typeof VSlugDeploymentIdSplatRoute
+  VSlugDeploymentIdIndexRoute: typeof VSlugDeploymentIdIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -428,6 +454,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicWebhooksGitlabRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/v/$slug/$deploymentId/': {
+      id: '/v/$slug/$deploymentId/'
+      path: '/v/$slug/$deploymentId'
+      fullPath: '/v/$slug/$deploymentId/'
+      preLoaderRoute: typeof VSlugDeploymentIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/v/$slug/$deploymentId/$': {
+      id: '/v/$slug/$deploymentId/$'
+      path: '/v/$slug/$deploymentId/$'
+      fullPath: '/v/$slug/$deploymentId/$'
+      preLoaderRoute: typeof VSlugDeploymentIdSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -466,6 +506,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicSsoConsumeRoute: ApiPublicSsoConsumeRoute,
   ApiPublicSsoStartRoute: ApiPublicSsoStartRoute,
   ApiPublicWebhooksGitlabRoute: ApiPublicWebhooksGitlabRoute,
+  VSlugDeploymentIdSplatRoute: VSlugDeploymentIdSplatRoute,
+  VSlugDeploymentIdIndexRoute: VSlugDeploymentIdIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

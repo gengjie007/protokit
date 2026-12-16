@@ -81,12 +81,19 @@ export const gitlabSync = createServerFn({ method: "POST" })
     return syncProject(context.userId, data.projectId);
   });
 
-export const gitlabRollback = createServerFn({ method: "POST" })
+export const manageDeployment = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
-    z.object({ projectId: z.string().uuid(), deploymentId: z.string().uuid() }).parse(data),
+    z
+      .object({
+        projectId: z.string().uuid(),
+        deploymentId: z.string().uuid(),
+        expected: z.string().uuid().nullable(),
+        action: z.enum(["promote", "redeploy", "delete"]),
+      })
+      .parse(data),
   )
   .handler(async ({ context, data }) => {
-    const { rollbackDeployment } = await import("./gitlab/runner.server");
-    await rollbackDeployment(context.userId, data.projectId, data.deploymentId);
+    const { changeDeployment } = await import("./gitlab/deploy.server");
+    return changeDeployment(context.userId, data);
   });

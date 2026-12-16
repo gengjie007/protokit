@@ -10,6 +10,7 @@ export async function servePreview(
   slug: string,
   rawPath: string,
   search = "",
+  versionId?: string,
 ): Promise<Response> {
   const cleanSlug = slug.trim().toLowerCase();
   const requested = decodeURIComponent(rawPath || "").replace(/^\/+/, "");
@@ -20,9 +21,26 @@ export async function servePreview(
     .eq("slug", cleanSlug)
     .maybeSingle();
 
-  if (!project?.current_deployment_id) {
+  const deploymentId = versionId ?? project?.current_deployment_id;
+  if (
+    !project ||
+    !deploymentId ||
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(deploymentId)
+  ) {
     return notFound("该预览地址不存在，或项目还没有上传任何版本。");
   }
+
+  const { data: deployment, error: lookupError } = await supabaseAdmin
+    .from("deployments")
+    .select("runtime_state,user_id")
+    .eq("id", deploymentId)
+    .eq("project_id", project.id)
+    .eq("status", "ready")
+    .maybeSingle();
+  if (lookupError) return new Response("暂时无法查询部署状态", { status: 503 });
+  if (!deployment) return notFound("该部署不存在或尚未就绪。");
+  if (deployment.runtime_state === "missing")
+    return notFound("沙箱实例已失效，请联系项目负责人重新部署。");
 
   if (project.site_type === "fullstack") {
     const { previewDomain, sandboxPreviewDomain } =
@@ -34,15 +52,31 @@ export async function servePreview(
       const { data, error } = await supabaseAdmin.rpc(
         "runner_preview_sandbox",
         {
-          p_id: project.current_deployment_id,
+          p_id: deploymentId,
         },
       );
       if (error || !data || !/^[a-z0-9-]+$/.test(data))
         return notFound("全栈预览暂不可用。");
       target = `3000-${data}.${sandboxDomain}`;
-      return sandboxPreviewResponse(new URL(`https://${target}/${path}${search}`));
+      const paused = deployment.runtime_state === "paused";
+      if (paused)
+        await supabaseAdmin
+          .from("deployments")
+          .update({ runtime_state: "waking" })
+          .eq("id", deploymentId)
+          .eq("runtime_state", "paused");
+      const response = await sandboxPreviewResponse(
+        new URL(`https://${target}/${path}${search}`),
+      );
+      const runtime_state = response.status === 302 ? "running" : "unavailable";
+      if (runtime_state !== deployment.runtime_state)
+        await supabaseAdmin
+          .from("deployments")
+          .update({ runtime_state })
+          .eq("id", deploymentId);
+      return response;
     } else {
-      target = `${project.current_deployment_id}.${previewDomain()}`;
+      target = `${deploymentId}.${previewDomain()}`;
     }
     return new Response(null, {
       status: 302,
@@ -63,11 +97,20 @@ export async function servePreview(
     const { data: file } = await supabaseAdmin
       .from("deployment_files")
       .select("storage_path, content_type")
-      .eq("deployment_id", project.current_deployment_id)
+      .eq("deployment_id", deploymentId)
       .eq("path", candidate)
       .maybeSingle();
 
-    if (!file) continue;
+    if (
+      !file ||
+      !file.storage_path.startsWith(
+        `${deployment.user_id}/${project.id}/${deploymentId}/`,
+      ) ||
+      file.storage_path
+        .split("/")
+        .some((segment) => segment === "." || segment === "..")
+    )
+      continue;
 
     const { data: blob, error } = await supabaseAdmin.storage
       .from("prototypes")
@@ -99,7 +142,7 @@ export async function servePreview(
     const { data: files } = await supabaseAdmin
       .from("deployment_files")
       .select("path")
-      .eq("deployment_id", project.current_deployment_id)
+      .eq("deployment_id", deploymentId)
       .order("path");
     const pages =
       files

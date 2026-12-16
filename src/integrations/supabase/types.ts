@@ -23,6 +23,7 @@ export type Database = {
           gitlab_project_id: number
           branch: string
           state: string
+          is_preview: boolean
           lease_id: string | null
           lease_until: string | null
         }
@@ -70,6 +71,10 @@ export type Database = {
       }
       deployments: {
         Row: {
+          source_repo: number | null
+          source_branch: string | null
+          runtime_state: string | null
+          redeployed_from: number | null
           commit_message: string | null
           commit_sha: string | null
           created_at: string
@@ -86,6 +91,10 @@ export type Database = {
           version: number
         }
         Insert: {
+          source_repo?: number | null
+          source_branch?: string | null
+          runtime_state?: string | null
+          redeployed_from?: number | null
           commit_message?: string | null
           commit_sha?: string | null
           created_at?: string
@@ -102,6 +111,10 @@ export type Database = {
           version: number
         }
         Update: {
+          source_repo?: number | null
+          source_branch?: string | null
+          runtime_state?: string | null
+          redeployed_from?: number | null
           commit_message?: string | null
           commit_sha?: string | null
           created_at?: string
@@ -306,9 +319,9 @@ export type Database = {
         }
         Returns: { deployment_id: string; version: number; status: string }[]
       }
-      rollback_runner_deployment: {
-        Args: { p_project: string; p_user: string; p_id: string }
-        Returns: boolean
+      manage_deployment: {
+        Args: { p_project: string; p_user: string; p_id: string; p_action: string; p_expected: string | null }
+        Returns: Database["public"]["Tables"]["deployments"]["Row"]
       }
       has_role: {
         Args: {

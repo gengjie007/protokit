@@ -182,3 +182,33 @@ test("wake connects only paused sandboxes in this namespace", async (t) => {
   assert.equal(connect.mock.calls[0].arguments[0], "paused");
   assert.equal(connect.mock.calls[0].arguments[1].timeoutMs, sandboxLifetimeMs);
 });
+
+test("retention keeps historical sandboxes asleep and removes deleted versions", async (t) => {
+  const previous = process.env;
+  process.env = { ...previous, RUNNER_SANDBOX_NAMESPACE: "versions", RUNNER_SANDBOX_TEMPLATE: "test",
+    E2B_DOMAIN: "sandbox.example", E2B_API_KEY: "test" };
+  t.after(() => { process.env = previous; });
+  t.mock.method(Sandbox, "list", () => ({
+    hasNext: true,
+    async nextItems() {
+      this.hasNext = false;
+      return ["old", "live", "removed"].map(id => ({
+        sandboxId: id, metadata: { protokitNamespace: "versions", deploymentId: id },
+        state: id === "live" ? "running" : "paused", endAt: new Date(Date.now() + 2 * 86400000),
+      }));
+    },
+  }));
+  const kill = t.mock.method(Sandbox, "kill", async () => true);
+  const connect = t.mock.method(Sandbox, "connect", async () => {});
+  const routes = new Map();
+  const kept = new Set(["live", "old"]);
+  const runtime = createSandboxRuntime();
+  const states = await runtime.reconcile(kept, kept, routes);
+  assert.equal(states.get("old"), "paused");
+  assert.equal(routes.get("old").id, "old");
+  assert.equal(routes.get("live").id, "live");
+  assert.equal(connect.mock.callCount(), 0);
+  assert.deepEqual(kill.mock.calls.map(call => call.arguments[0]), ["removed"]);
+  t.mock.method(Sandbox, "getInfo", async () => { throw new Error("temporary timeout"); });
+  assert.equal(await runtime.missingState("old"), "unavailable");
+});

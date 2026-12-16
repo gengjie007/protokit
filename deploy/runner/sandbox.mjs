@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { failureSummary } from "./sandbox-errors.mjs";
-import { Sandbox } from "e2b";
+import { Sandbox, SandboxNotFoundError } from "e2b";
 
 export const sandboxLifetimeMs = 365 * 24 * 60 * 60_000;
 const renewWindowMs = 24 * 60 * 60_000;
@@ -259,6 +259,14 @@ export function createSandboxRuntime() {
         await Sandbox.connect(id, { ...api, timeoutMs: sandboxLifetimeMs, requestTimeoutMs: 20_000 });
       return true;
     },
+    async missingState(id) {
+      try {
+        await Sandbox.getInfo(id, { ...api, requestTimeoutMs: 2500 });
+        return "unavailable";
+      } catch (error) {
+        return error instanceof SandboxNotFoundError ? "missing" : "unavailable";
+      }
+    },
     async remove(deploymentId) {
       for await (const info of instances()) {
         if (info.metadata.deploymentId === deploymentId)
@@ -267,11 +275,11 @@ export function createSandboxRuntime() {
     },
     async reconcile(active, ready, routes) {
       for (const id of routes.keys()) if (!active.has(id)) routes.delete(id);
-      const seen = new Set();
+      const seen = new Map();
       for await (const info of instances()) {
         const id = info.metadata.deploymentId;
         if (!id) continue;
-        seen.add(id);
+        seen.set(id, info.state);
         if (!active.has(id)) {
           await Sandbox.kill(info.sandboxId, api);
         } else if (
@@ -286,6 +294,7 @@ export function createSandboxRuntime() {
       }
       for (const id of routes.keys())
         if (ready.has(id) && !seen.has(id)) routes.delete(id);
+      return seen;
     },
   };
 }

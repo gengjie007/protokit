@@ -99,7 +99,7 @@ export async function linkProject(
     .from("projects")
     .update({
       source: "gitlab",
-      ...(fullstack && !sameBinding ? { current_deployment_id: null, runner_target_id: null } : {}),
+      ...(fullstack && !sameBinding ? { runner_target_id: null } : {}),
       runner_binding_id: bindingId,
       gitlab_project_id: input.gitlabProjectId,
       gitlab_path: input.gitlabPath,
@@ -136,7 +136,7 @@ export async function unlinkProject(userId: string, projectId: string) {
     .update({
       source: "upload",
       ...(project.site_type === "fullstack"
-        ? { current_deployment_id: null, runner_binding_id: null, runner_target_id: null }
+        ? { runner_binding_id: null, runner_target_id: null }
         : {}),
       gitlab_project_id: null,
       gitlab_path: null,

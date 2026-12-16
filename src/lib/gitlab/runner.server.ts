@@ -88,20 +88,3 @@ export async function enqueueBranchHead(project: Binding, pushSha?: string) {
     status: data.status,
   };
 }
-
-export async function rollbackDeployment(
-  userId: string,
-  projectId: string,
-  deploymentId: string,
-) {
-  const { data, error } = await supabaseAdmin.rpc(
-    "rollback_runner_deployment",
-    {
-      p_user: userId,
-      p_project: projectId,
-      p_id: deploymentId,
-    },
-  );
-  if (error) throw error;
-  if (!data) throw new Error("版本已停止或已过回退时间");
-}

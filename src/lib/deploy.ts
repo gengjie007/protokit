@@ -25,16 +25,12 @@ type DeployArgs = {
 };
 
 /** 上传一个新版本：写入存储 -> 记录文件 -> 切换为当前版本。 */
-export async function deployFiles({ userId, projectId, files, onProgress }: DeployArgs) {
-  const { data: last } = await supabase
-    .from("deployments")
-    .select("version")
-    .eq("project_id", projectId)
-    .order("version", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const version = (last?.version ?? 0) + 1;
+export async function deployFiles({
+  userId,
+  projectId,
+  files,
+  onProgress,
+}: DeployArgs) {
   const totalSize = files.reduce((sum, f) => sum + f.data.byteLength, 0);
 
   const { data: deployment, error: depError } = await supabase
@@ -42,7 +38,7 @@ export async function deployFiles({ userId, projectId, files, onProgress }: Depl
     .insert({
       project_id: projectId,
       user_id: userId,
-      version,
+      version: 1, // Assigned atomically by the database.
       status: "uploading",
       file_count: files.length,
       total_size: totalSize,
@@ -89,83 +85,46 @@ export async function deployFiles({ userId, projectId, files, onProgress }: Depl
     }
   };
 
-  await Promise.all(Array.from({ length: 3 }, worker));
+  try {
+    await Promise.all(Array.from({ length: 3 }, worker));
 
+    const rows = files.map((f) => ({
+      deployment_id: deployment.id,
+      user_id: userId,
+      path: f.path,
+      storage_path: `${prefix}/${safeStorageKey(f.path)}`,
+      content_type: contentTypeFor(f.path),
+      size: f.data.byteLength,
+    }));
 
-  const rows = files.map((f) => ({
-    deployment_id: deployment.id,
-    user_id: userId,
-    path: f.path,
-    storage_path: `${prefix}/${safeStorageKey(f.path)}`,
-    content_type: contentTypeFor(f.path),
-    size: f.data.byteLength,
-  }));
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await supabase
+        .from("deployment_files")
+        .insert(rows.slice(i, i + 200));
+      if (error) throw error;
+    }
 
-  for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await supabase.from("deployment_files").insert(rows.slice(i, i + 200));
+    const { error } = await supabase
+      .from("deployments")
+      .update({ status: "ready" })
+      .eq("id", deployment.id);
     if (error) throw error;
+  } catch (error) {
+    await supabase
+      .from("deployments")
+      .update({ status: "failed", error_message: "上传失败，请重新上传 ZIP" })
+      .eq("id", deployment.id);
+    throw error;
   }
-
-  await supabase.from("deployments").update({ status: "ready" }).eq("id", deployment.id);
-  const { error: projError } = await supabase
-    .from("projects")
-    .update({ current_deployment_id: deployment.id })
-    .eq("id", projectId);
-  if (projError) throw projError;
 
   return deployment;
 }
 
-/** 删除项目：清空存储对象、部署记录与项目本身。 */
+/** 级联删除版本，Runner 根据独立的清理队列释放存储和沙箱。 */
 export async function deleteProject(projectId: string) {
-  const { data: project, error: projectError } = await supabase.from("projects")
-    .select("site_type").eq("id", projectId).single();
-  if (projectError) throw projectError;
-  if (project.site_type === "fullstack") {
-    const { error } = await supabase.from("projects").delete().eq("id", projectId);
-    if (error) throw error;
-    return;
-  }
-
-  const { data: deployments, error: depError } = await supabase
-    .from("deployments")
-    .select("id")
-    .eq("project_id", projectId);
-  if (depError) throw depError;
-
-  const deploymentIds = (deployments ?? []).map((d) => d.id);
-
-  if (deploymentIds.length) {
-    const { data: fileRows, error: filesError } = await supabase
-      .from("deployment_files")
-      .select("storage_path")
-      .in("deployment_id", deploymentIds);
-    if (filesError) throw filesError;
-
-    const paths = (fileRows ?? []).map((f) => f.storage_path);
-    for (let i = 0; i < paths.length; i += 100) {
-      const { error } = await supabase.storage
-        .from("prototypes")
-        .remove(paths.slice(i, i + 100));
-      if (error) throw error;
-    }
-
-    const { error: delFilesError } = await supabase
-      .from("deployment_files")
-      .delete()
-      .in("deployment_id", deploymentIds);
-    if (delFilesError) throw delFilesError;
-
-    // 先解除当前版本引用，避免外键约束阻塞
-    await supabase.from("projects").update({ current_deployment_id: null }).eq("id", projectId);
-
-    const { error: delDepError } = await supabase
-      .from("deployments")
-      .delete()
-      .eq("project_id", projectId);
-    if (delDepError) throw delDepError;
-  }
-
-  const { error } = await supabase.from("projects").delete().eq("id", projectId);
+  const { error } = await supabase
+    .from("projects")
+    .delete()
+    .eq("id", projectId);
   if (error) throw error;
 }

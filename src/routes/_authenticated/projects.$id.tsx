@@ -1,6 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useServerFn } from "@tanstack/react-start";
-import { gitlabRollback } from "@/lib/gitlab.functions";
+import { DeploymentHistory } from "@/components/deployment-history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -9,9 +8,8 @@ import { extractArchive, MAX_ARCHIVE_BYTES } from "@/lib/archive";
 import { formatBytes } from "@/lib/mime";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { ArrowLeft, ExternalLink, Upload, Copy } from "lucide-react";
+import { ArrowLeft, Upload } from "lucide-react";
 import { GitlabPanel } from "@/components/gitlab-panel";
 
 export const Route = createFileRoute("/_authenticated/projects/$id")({
@@ -47,22 +45,6 @@ function ProjectDetail() {
   });
 
   const fullstack = project.data?.site_type === "fullstack";
-  const rollback = useServerFn(gitlabRollback);
-
-  const deployments = useQuery({
-    queryKey: ["deployments", id],
-    refetchInterval: 10_000,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("deployments")
-        .select("*")
-        .eq("project_id", id)
-        .order("version", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
-  });
-
   const upload = useMutation({
     mutationFn: async (file: File) => {
       if (fullstack) throw new Error("全栈网站请绑定 GitLab 仓库");
@@ -85,29 +67,8 @@ function ProjectDetail() {
     onSettled: () => setProgress(null),
   });
 
-  const activate = useMutation({
-    mutationFn: async (deploymentId: string) => {
-      if (fullstack) return rollback({ data: { projectId: id, deploymentId } });
-      const { error } = await supabase
-        .from("projects")
-        .update({ current_deployment_id: deploymentId })
-        .eq("id", id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["deployments", id] });
-      toast.success("已切换当前版本");
-      queryClient.invalidateQueries({ queryKey: ["project", id] });
-    },
-    onError: () => toast.error("切换失败"),
-  });
-
-  const previewPath = project.data ? `/p/${project.data.slug}/` : "";
-  const previewUrl =
-    typeof window !== "undefined" && project.data ? `${window.location.origin}${previewPath}` : "";
-
   return (
-    <main className="mx-auto max-w-5xl px-4 py-10">
+    <main className="mx-auto max-w-6xl px-4 py-10">
       <Link
         to="/dashboard"
         className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -116,35 +77,9 @@ function ProjectDetail() {
         返回项目列表
       </Link>
 
-      <div className="mt-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {project.data?.name ?? "加载中…"}
-          </h1>
-          <div className="mt-2 flex items-center gap-2">
-            <code className="rounded bg-secondary px-2 py-1 font-mono text-xs">{previewPath}</code>
-            <button
-              type="button"
-              className="text-muted-foreground hover:text-primary"
-              aria-label="复制预览地址"
-              onClick={() => {
-                navigator.clipboard.writeText(previewUrl);
-                toast.success("预览地址已复制");
-              }}
-            >
-              <Copy className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-        {project.data?.current_deployment_id ? (
-          <Button variant="outline" asChild>
-            <a href={previewPath} target="_blank" rel="noreferrer">
-              <ExternalLink className="mr-1.5 h-4 w-4" />
-              打开预览
-            </a>
-          </Button>
-        ) : null}
-      </div>
+      <h1 className="mt-6 text-2xl font-semibold tracking-tight">
+        {project.data?.name ?? "加载中…"}
+      </h1>
 
       {project.data && !fullstack ? <div
         onDragOver={(e) => {
@@ -212,72 +147,7 @@ function ProjectDetail() {
         />
       ) : null}
 
-      <h2 className="mt-10 text-sm font-medium text-muted-foreground">部署历史</h2>
-      <div className="mt-3 space-y-2">
-        {!deployments.data?.length ? (
-          <p className="text-sm text-muted-foreground">还没有部署记录。</p>
-        ) : (
-          deployments.data.map((d) => {
-            const isCurrent = project.data?.current_deployment_id === d.id;
-            return (
-              <div
-                key={d.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-sm">v{d.version}</span>
-                  {isCurrent ? <Badge>当前</Badge> : null}
-                  <Badge variant="outline">
-                    {d.source === "gitlab" ? "GitLab" : "手动上传"}
-                  </Badge>
-                  {d.commit_sha ? (
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {d.commit_sha.slice(0, 8)}
-                    </span>
-                  ) : null}
-                  {d.commit_message ? (
-                    <span className="max-w-[18rem] truncate text-xs text-muted-foreground">
-                      {d.commit_message}
-                      {d.triggered_by ? ` · ${d.triggered_by}` : ""}
-                    </span>
-                  ) : null}
-                  {d.status === "failed" ? (
-                    <span className="text-xs text-destructive">
-                      失败{d.error_message ? `：${d.error_message}` : ""}
-                    </span>
-                  ) : null}
-                  {d.status === "queued" ? <span className="text-xs text-muted-foreground">排队中</span> : null}
-                  {d.status === "stopped" ? <span className="text-xs text-muted-foreground">已停止</span> : null}
-                  {d.status === "building" ? (
-                    <span className="text-xs text-primary">
-                      构建中{d.error_message ? `：${d.error_message}` : fullstack ? "" : "：等待 GitLab CI 完成"}
-                    </span>
-                  ) : null}
-
-                  {!fullstack ? <span className="text-xs text-muted-foreground">
-                    {d.file_count} 个文件 · {formatBytes(d.total_size ?? 0)}
-                  </span> : null}
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs text-muted-foreground">
-                    {new Date(d.created_at).toLocaleString("zh-CN")}
-                  </span>
-                  {!isCurrent && d.status === "ready" ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => activate.mutate(d.id)}
-                      disabled={activate.isPending}
-                    >
-                      {fullstack ? "回退到此版本" : "设为当前"}
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
+      {project.data && <DeploymentHistory key={id} project={project.data} />}
     </main>
   );
 }

@@ -66,19 +66,12 @@ type CommitInfo = {
   author?: string | null;
 };
 
-async function nextVersion(projectId: string) {
-  const { data: last } = await supabaseAdmin
-    .from("deployments")
-    .select("version")
-    .eq("project_id", projectId)
-    .order("version", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (last?.version ?? 0) + 1;
-}
-
-/** 上传文件、写入清单并把该版本切为当前版本。 */
-async function publishFiles(project: ProjectRow, deploymentId: string, files: ExtractedFile[]) {
+/** 上传文件并写入清单。数据库仅自动发布最新的非预览版本。 */
+async function publishFiles(
+  project: ProjectRow,
+  deploymentId: string,
+  files: ExtractedFile[],
+) {
   const prefix = `${project.user_id}/${project.id}/${deploymentId}`;
   await uploadAll(files, prefix);
 
@@ -92,11 +85,13 @@ async function publishFiles(project: ProjectRow, deploymentId: string, files: Ex
   }));
 
   for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await supabaseAdmin.from("deployment_files").insert(rows.slice(i, i + 200));
+    const { error } = await supabaseAdmin
+      .from("deployment_files")
+      .insert(rows.slice(i, i + 200));
     if (error) throw error;
   }
 
-  await supabaseAdmin
+  const { error } = await supabaseAdmin
     .from("deployments")
     .update({
       status: "ready",
@@ -106,10 +101,7 @@ async function publishFiles(project: ProjectRow, deploymentId: string, files: Ex
     })
     .eq("id", deploymentId);
 
-  await supabaseAdmin
-    .from("projects")
-    .update({ current_deployment_id: deploymentId, updated_at: new Date().toISOString() })
-    .eq("id", project.id);
+  if (error) throw error;
 }
 
 async function markFailed(deploymentId: string, error: unknown) {
@@ -121,7 +113,10 @@ async function markFailed(deploymentId: string, error: unknown) {
 }
 
 /** 从 GitLab 拉取指定分支产物并部署；仓库只有源码时自动触发 CI 构建。 */
-export async function deployFromGitlab(project: ProjectRow, commit?: CommitInfo) {
+export async function deployFromGitlab(
+  project: ProjectRow,
+  commit?: CommitInfo,
+) {
   if (!project.gitlab_project_id || !project.gitlab_branch) {
     throw new Error("项目未绑定 GitLab 仓库或分支");
   }
@@ -130,18 +125,18 @@ export async function deployFromGitlab(project: ProjectRow, commit?: CommitInfo)
   const info =
     commit?.sha && commit?.message
       ? commit
-      : await latestCommit(accessToken, project.gitlab_project_id, project.gitlab_branch).then(
-          (c) => ({ sha: c.id, message: c.title, author: c.author_name }),
-        );
-
-  const version = await nextVersion(project.id);
+      : await latestCommit(
+          accessToken,
+          project.gitlab_project_id,
+          project.gitlab_branch,
+        ).then((c) => ({ sha: c.id, message: c.title, author: c.author_name }));
 
   const { data: deployment, error: depError } = await supabaseAdmin
     .from("deployments")
     .insert({
       project_id: project.id,
       user_id: project.user_id,
-      version,
+      version: 1,
       status: "uploading",
       source: "gitlab",
       commit_sha: info.sha ?? null,
@@ -156,10 +151,15 @@ export async function deployFromGitlab(project: ProjectRow, commit?: CommitInfo)
     const files = await collectFiles(
       accessToken,
       project.gitlab_project_id,
-      project.gitlab_branch,
+      info.sha ?? project.gitlab_branch,
     );
     await publishFiles(project, deployment.id, files);
-    return { deploymentId: deployment.id, version, fileCount: files.length, status: "ready" };
+    return {
+      deploymentId: deployment.id,
+      version: deployment.version,
+      fileCount: files.length,
+      status: "ready",
+    };
   } catch (error) {
     await markFailed(deployment.id, error);
     throw error;
@@ -197,4 +197,118 @@ async function uploadAll(files: ExtractedFile[], prefix: string) {
   };
 
   await Promise.all(Array.from({ length: 3 }, worker));
+}
+
+export async function changeDeployment(
+  userId: string,
+  input: {
+    projectId: string;
+    deploymentId: string;
+    expected: string | null;
+    action: "promote" | "redeploy" | "delete";
+  },
+) {
+  const { projectId, deploymentId, action } = input;
+  const { data: project } = await supabaseAdmin
+    .from("projects")
+    .select("id,user_id,site_type,slug,gitlab_project_id,gitlab_branch")
+    .eq("id", projectId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!project) throw new Error("项目不存在");
+  const { data: source } = await supabaseAdmin
+    .from("deployments")
+    .select("*")
+    .eq("project_id", projectId)
+    .eq("id", deploymentId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!source) throw new Error("部署不存在");
+  if (action === "promote") {
+    const { servePreview } = await import("../preview.server");
+    const response = await servePreview(project.slug, "", "", deploymentId);
+    await response.body?.cancel();
+    if (response.status !== (project.site_type === "fullstack" ? 302 : 200))
+      throw new Error("版本未就绪，生产环境未变更");
+  }
+  const fromGit = source.source === "gitlab" && source.source_repo !== null;
+  if (
+    action === "redeploy" &&
+    !fromGit &&
+    (source.status !== "ready" || project.site_type === "fullstack")
+  )
+    throw new Error("没有可用的原始文件或提交，请重新上传或绑定仓库");
+  if (
+    action === "redeploy" &&
+    fromGit &&
+    (source.source_repo !== project.gitlab_project_id || !source.commit_sha)
+  )
+    throw new Error("请先绑定原 GitLab 仓库并确认提交可用");
+  const { data: created, error } = await supabaseAdmin.rpc(
+    "manage_deployment",
+    {
+      p_user: userId,
+      p_project: projectId,
+      p_id: deploymentId,
+      p_action: action,
+      p_expected: input.expected,
+    },
+  );
+  if (error || !created) throw new Error(error?.message ?? "操作失败，请刷新");
+  if (action === "redeploy" && project.site_type === "static") {
+    try {
+      const files: ExtractedFile[] = [];
+      if (fromGit) {
+        const token = await getAccessToken(userId);
+        files.push(
+          ...(await collectFiles(
+            token,
+            source.source_repo!,
+            source.commit_sha!,
+          )),
+        );
+      } else {
+        // ZIP and legacy deployments with no verified repository use the retained files.
+        for (let offset = 0; offset < source.file_count; offset += 100) {
+          const { data, error } = await supabaseAdmin
+            .from("deployment_files")
+            .select("path,storage_path")
+            .eq("deployment_id", source.id)
+            .eq("user_id", userId)
+            .order("path")
+            .range(offset, offset + 99);
+          if (error) throw error;
+          for (const row of data) {
+            if (
+              row.storage_path !==
+                userId +
+                  "/" +
+                  projectId +
+                  "/" +
+                  source.id +
+                  "/" +
+                  safeStorageKey(row.path) ||
+              row.path.split("/").some((part) => part === ".." || part === ".")
+            )
+              throw new Error("文件路径异常");
+            const { data: blob, error } = await supabaseAdmin.storage
+              .from("prototypes")
+              .download(row.storage_path);
+            if (error) throw error;
+            files.push({
+              path: row.path,
+              data: new Uint8Array(await blob.arrayBuffer()),
+            });
+          }
+        }
+        if (!files.length || files.length !== source.file_count)
+          throw new Error("原始文件不完整，请重新上传");
+      }
+      await publishFiles(project, created.id, files);
+    } catch (error) {
+      await markFailed(created.id, error);
+      throw error;
+    }
+  }
+  return { version: created.version };
 }
