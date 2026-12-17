@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { execFile } from "node:child_process";
+import { createTrace, redact } from "./trace.mjs";
+import { execFile, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, request } from "node:http";
@@ -339,7 +340,21 @@ async function fetchSource(job, token, directory, archive) {
   await rm(checkout, { recursive: true, force: true });
 }
 
-async function build(job, archive) {
+function followLogs(name, trace) {
+  const child = spawn("docker", ["logs", "--follow", name]);
+  child.once("error", () => trace.info("容器日志不可用"));
+  for (const stream of ["stdout", "stderr"]) {
+    child[stream].setEncoding("utf8").on("data", data => trace.feed(stream, data));
+  }
+  const exited = new Promise(resolve => child.once("close", resolve));
+  return async (drain = false) => {
+    if (drain) await Promise.race([exited, delay(1000)]);
+    child.kill();
+  };
+}
+
+async function build(job, archive, trace) {
+  trace.stage("install", "准备构建容器并安装依赖");
   const builder = dockerName(job.deployment_id, "build");
   const image = dockerName(job.deployment_id, "image");
   const limits = [
@@ -384,28 +399,21 @@ async function build(job, archive) {
       "tar -xzf source.tar.gz --strip-components=1 --no-same-permissions -C app",
       "rm source.tar.gz",
       "cd app",
-      "if [ -f pnpm-lock.yaml ]; then corepack pnpm install --frozen-lockfile; corepack pnpm run build; else npm ci --no-audit --no-fund; npm run build; fi",
+      "if [ -f pnpm-lock.yaml ]; then corepack pnpm install --frozen-lockfile; echo " + trace.marker + "; corepack pnpm run build; else npm ci --no-audit --no-fund; echo " + trace.marker + "; npm run build; fi",
     ].join("\n"),
   ]);
   await docker(["cp", archive, `${builder}:/home/node/source.tar.gz`], 180_000);
   await docker(["start", builder]);
+  const stopLogs = followLogs(builder, trace);
   try {
     if ((await docker(["wait", builder], 15 * 60_000)) !== "0")
       throw new Error("Build failed");
   } catch {
     await docker(["stop", "-t", "3", builder]).catch(() => undefined);
-    const { stdout, stderr } = await run(
-      "docker",
-      ["logs", "--tail", "100", builder],
-      {
-        timeout: 10_000,
-        maxBuffer: 1024 ** 2,
-      },
-    ).catch(() => ({ stdout: "", stderr: "" }));
-    console.error(`[${job.deployment_id}] build output:
-${stdout.slice(-8000)}
-${stderr.slice(-8000)}`);
-    throw new Error("构建失败，请联系管理员查看 Runner 构建日志");
+    const oom = await docker(["inspect","-f","{{.State.OOMKilled}}", builder]).catch(()=>"");
+    throw new Error(oom==="true" ? "构建容器内存不足（OOM）" : "构建失败，请查看构建日志");
+  } finally {
+    await stopLogs(true);
   }
   await docker(
     [
@@ -455,6 +463,8 @@ async function probe(id, apiPath) {
 
 async function deploy(job) {
   const id = job.deployment_id;
+  const trace = createTrace(job, rpc);
+  let stopAppLogs;
   const started = Date.now();
   const heartbeat = setInterval(async () => {
     const { error } = await client
@@ -498,7 +508,9 @@ async function deploy(job) {
     }
 
     const token = config.token || (await boundGitlabToken(job));
+    trace.secrets.push(token, ...Object.values(config.env ?? {}), process.env.RUNNER_BUILD_HTTPS_PROXY);
     await removeDeployment(id);
+    trace.stage("fetch","校验提交并拉取代码 " + job.sha.slice(0,8));
     if (!job.is_preview) await checkHead(job, token);
     temp = await mkdtemp(join(workDir, "build-"));
     const archive = join(temp, "source.tar.gz");
@@ -506,9 +518,10 @@ async function deploy(job) {
     await chmod(archive, 0o644);
     let sandboxRoute;
     if (sandbox) {
-      sandboxRoute = await sandbox.start(job, archive, config);
+      sandboxRoute = await sandbox.start(job, archive, config, trace);
     } else {
-      await build(job, archive);
+      await build(job, archive, trace);
+      trace.stage("start","启动应用容器");
       await rm(archive);
       const envFile = join(temp, "app.env");
       await pipeline(
@@ -563,8 +576,11 @@ async function deploy(job) {
         "start",
       ]);
       routes.set(id, await resolvePort(id));
+      stopAppLogs = followLogs(dockerName(id,"app"), trace);
+      trace.stage("probe","检查应用响应");
       await probe(id, config.apiPath);
     }
+    trace.stage("publish","校验版本并发布");
     if (!job.is_preview) await checkHead(job, token);
     if (sandboxRoute && process.env.RUNNER_SANDBOX_DIRECT_DOMAIN) {
       const { data, error } = await client
@@ -578,6 +594,8 @@ async function deploy(job) {
       if (error || !data)
         throw new Error("Could not record the sandbox preview for this lease");
     }
+    await stopAppLogs?.();
+    await trace.close();
     const activated = await rpc("finish_runner_job", {
       p_id: id,
       p_lease: job.lease_id,
@@ -592,9 +610,10 @@ async function deploy(job) {
     // Keep error details available to operators, without persisting commands or credentials in user-facing history.
     const message =
       error instanceof Error && !("cmd" in error)
-        ? error.message
+        ? redact(error.message, trace.secrets)
         : "Runner 执行失败，请联系管理员";
-    console.error(`[${id}] ${message}`);
+    await stopAppLogs?.();
+    await trace.close(message);
     await rpc("finish_runner_job", {
       p_id: id,
       p_lease: job.lease_id,

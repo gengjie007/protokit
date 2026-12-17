@@ -1,3 +1,4 @@
+import { DeploymentDetail } from "./deployment-detail";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -29,9 +30,6 @@ import {
 import {
   Sheet,
   SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
 } from "./ui/sheet";
 import {
   AlertDialog,
@@ -98,26 +96,45 @@ function Status({ row }: { row: Deployment }) {
 }
 
 function Entry({ path, label }: { path: string; label: string }) {
-  async function copy() {
+  async function copy(event: React.MouseEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
     const url = new URL(path, window.location.origin).href;
-    try {
-      if (navigator.clipboard) await navigator.clipboard.writeText(url);
-      else {
-        const field = document.createElement("textarea");
-        field.value = url;
-        document.body.append(field);
-        field.select();
-        const ok = document.execCommand("copy");
-        field.remove();
-        if (!ok) throw new Error();
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.success("访问地址已复制");
+        return;
+      } catch {
+        // 权限受限时继续尝试浏览器兼容复制。
       }
-      toast.success("访问地址已复制");
-    } catch {
-      window.prompt("请复制访问地址", url);
     }
+
+    // HTTP 下需要选中文本。抽屉会拦截移到外部的焦点，因此在按钮所在容器内选取。
+    const field = document.createElement("textarea");
+    field.value = url;
+    field.readOnly = true;
+    field.style.cssText = "position:fixed;left:0;top:0;opacity:0;pointer-events:none";
+    let copied = false;
+    try {
+      button.parentElement?.append(field);
+      field.focus({ preventScroll: true });
+      field.select();
+      copied =
+        document.activeElement === field &&
+        field.selectionStart === 0 &&
+        field.selectionEnd === url.length &&
+        document.execCommand("copy");
+    } catch {
+      // 不支持自动复制的浏览器仍提供手动复制入口。
+    } finally {
+      field.remove();
+      button.focus({ preventScroll: true });
+    }
+    if (copied) toast.success("访问地址已复制");
+    else window.prompt("自动复制失败，请手动复制访问地址", url);
   }
   return (
-    <span className="inline-flex min-w-0 items-center gap-2">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-2">
       <a
         className="inline-flex min-w-0 items-center gap-1 text-primary hover:underline"
         href={path}
@@ -128,6 +145,7 @@ function Entry({ path, label }: { path: string; label: string }) {
         <ExternalLink className="size-3.5 shrink-0" />
       </a>
       <button
+        type="button"
         title="复制访问地址"
         aria-label={"复制 " + label}
         onClick={copy}
@@ -438,45 +456,11 @@ export function DeploymentHistory({ project }: { project: Project }) {
           if (!open) setDetail(null);
         }}
       >
-        <SheetContent className="overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>部署详情 · v{selected?.version}</SheetTitle>
-            <SheetDescription>{project.name}</SheetDescription>
-          </SheetHeader>
+        <SheetContent className="w-full overflow-y-auto p-4 sm:max-w-[900px] sm:p-7">
           {selected && (
-            <div className="mt-6 space-y-5 text-sm">
-              <Status row={selected} />
-              {canVisit(selected) && (
-                <div>
-                  <Entry path={link(selected)} label="访问此版本" />
-                </div>
-              )}
-              {Object.entries({
-                环境: selected.id === current ? "生产环境" : "预览环境",
-                来源: selected.source === "gitlab" ? "GitLab" : "ZIP",
-                分支: branch(selected),
-                沙箱状态: selected.runtime_state
-                  ? statuses[selected.runtime_state]
-                  : null,
-                提交: selected.commit_sha,
-                提交描述: selected.commit_message,
-                提交人: selected.triggered_by,
-                部署时间: new Date(selected.created_at).toLocaleString("zh-CN"),
-                重新部署来源:
-                  selected.redeployed_from && "v" + selected.redeployed_from,
-                错误摘要: selected.error_message,
-              }).map(
-                ([key, value]) =>
-                  value && (
-                    <div key={key}>
-                      <div className="mb-1 text-xs text-muted-foreground">
-                        {key}
-                      </div>
-                      <div className="break-all">{value}</div>
-                    </div>
-                  ),
-              )}
-            </div>
+            <DeploymentDetail key={selected.id} initial={selected} production={selected.id === current}
+              projectName={project.name} statuses={statuses}
+              entry={(row) => canVisit(row) ? <Entry path={link(row)} label={new URL(link(row),window.location.origin).href}/> : null}/>
           )}
         </SheetContent>
       </Sheet>

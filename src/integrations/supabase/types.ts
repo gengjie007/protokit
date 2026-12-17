@@ -71,6 +71,10 @@ export type Database = {
       }
       deployments: {
         Row: {
+          started_at: string | null
+          finished_at: string | null
+          repo_path: string | null
+          logs_truncated: boolean
           source_repo: number | null
           source_branch: string | null
           runtime_state: string | null
@@ -91,6 +95,10 @@ export type Database = {
           version: number
         }
         Insert: {
+          started_at?: string | null
+          finished_at?: string | null
+          repo_path?: string | null
+          logs_truncated?: boolean
           source_repo?: number | null
           source_branch?: string | null
           runtime_state?: string | null
@@ -111,6 +119,10 @@ export type Database = {
           version: number
         }
         Update: {
+          started_at?: string | null
+          finished_at?: string | null
+          repo_path?: string | null
+          logs_truncated?: boolean
           source_repo?: number | null
           source_branch?: string | null
           runtime_state?: string | null
@@ -304,6 +316,9 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      deployment_detail: { Args: { p_id:string; p_after:number }; Returns: Json }
+      zip_publish_stage: { Args: { p_id:string }; Returns: undefined }
+      append_deployment_trace: { Args: { p_id:string; p_lease:string|null; p_events:Json }; Returns: undefined }
       runner_preview_sandbox: {
         Args: { p_id: string }
         Returns: string | null

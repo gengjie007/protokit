@@ -88,6 +88,8 @@ export async function deployFiles({
   try {
     await Promise.all(Array.from({ length: 3 }, worker));
 
+    await supabase.rpc("zip_publish_stage", { p_id: deployment.id })
+      .abortSignal(AbortSignal.timeout(2000)).then(undefined, () => undefined);
     const rows = files.map((f) => ({
       deployment_id: deployment.id,
       user_id: userId,

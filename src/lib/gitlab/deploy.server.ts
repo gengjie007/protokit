@@ -66,6 +66,12 @@ type CommitInfo = {
   author?: string | null;
 };
 
+async function recordStep(id: string, step: string, message: string) {
+  await supabaseAdmin.rpc("append_deployment_trace", {
+    p_id: id, p_lease: null, p_events: [{ step, level: "stage", message }],
+  }).abortSignal(AbortSignal.timeout(2000)).then(undefined, () => undefined);
+}
+
 /** 上传文件并写入清单。数据库仅自动发布最新的非预览版本。 */
 async function publishFiles(
   project: ProjectRow,
@@ -73,7 +79,9 @@ async function publishFiles(
   files: ExtractedFile[],
 ) {
   const prefix = `${project.user_id}/${project.id}/${deploymentId}`;
+  await recordStep(deploymentId, "upload", "获取并校验完成，上传文件数 " + files.length);
   await uploadAll(files, prefix);
+  await recordStep(deploymentId, "publish", "上传完成，写入清单并发布");
 
   const rows = files.map((f) => ({
     deployment_id: deploymentId,

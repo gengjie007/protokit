@@ -67,7 +67,8 @@ export function createSandboxRuntime() {
     };
   }
 
-  async function start(job, archive, config) {
+  async function start(job, archive, config, trace) {
+    trace?.stage("sandbox","创建沙箱并准备运行环境");
     if ((await stat(archive)).size > maxArchiveBytes)
       throw new Error("Sandbox source archive exceeds 100 MiB");
 
@@ -138,19 +139,24 @@ export function createSandboxRuntime() {
     );
     const isStatic = projectType.stdout.trim() === "static";
     let nextExport = false;
+    const streams = {
+      onStdout: (data) => trace?.feed("out",data),
+      onStderr: (data) => trace?.feed("err",data),
+    };
     if (!isStatic) {
+      trace?.stage("install","安装项目依赖");
+      const boundary = trace ? "printf '\\n" + trace.marker + "\\n' && " : "";
       try {
         await sb.commands.run(
           nodePath +
             "if [ -f pnpm-lock.yaml ]; then mkdir -p /var/tmp/protokit-node/bin && " +
-            "corepack enable --install-directory /var/tmp/protokit-node/bin pnpm && pnpm install --frozen-lockfile && pnpm run build; " +
-            "elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci --no-audit --no-fund && npm run build; " +
-            "else npm install --no-audit --no-fund && npm run build; fi",
+            "corepack enable --install-directory /var/tmp/protokit-node/bin pnpm && pnpm install --frozen-lockfile && " + boundary + "pnpm run build; " +
+            "elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci --no-audit --no-fund && " + boundary + "npm run build; " +
+            "else npm install --no-audit --no-fund && " + boundary + "npm run build; fi",
           {
             cwd: sourceDir,
             timeoutMs: 15 * 60_000,
-            onStdout: (data) => process.stdout.write(data),
-            onStderr: (data) => process.stderr.write(data),
+            ...streams,
           },
         );
       } catch (error) {
@@ -165,6 +171,7 @@ export function createSandboxRuntime() {
       nextExport = output.stdout.trim() === "export";
     }
 
+    trace?.stage("start","准备并启动应用");
     const serveStatic = isStatic || nextExport;
     const appDir = nextExport ? sourceDir + "/out" : sourceDir;
     if (serveStatic) {
@@ -187,6 +194,7 @@ export function createSandboxRuntime() {
       `then exec npm start -- --hostname 127.0.0.1 --port ${appPort}; else exec npm start; fi`);
     const app = await sb.commands.run(startCommand, {
       cwd: appDir,
+      ...streams,
       background: true,
       timeoutMs: 0,
       envs: {
@@ -219,11 +227,16 @@ export function createSandboxRuntime() {
       },
     );
     let failure;
+    trace?.stage("probe","检查端口隔离、首页和 API");
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      if (startupError) throw new Error(startupError);
+      if (startupError) { trace?.stage("start","应用在探测期间退出"); throw new Error(startupError); }
       failure = await verifyUpstream(upstream, config.apiPath);
-      if (startupError) throw new Error(startupError);
-      if (!failure) return upstream;
+      if (startupError) { trace?.stage("start","应用在探测期间退出"); throw new Error(startupError); }
+      if (!failure) {
+        trace?.info("应用响应正常，端口隔离与页面检查通过");
+        return upstream;
+      }
+      trace?.info(failure);
       if (attempt < 29) await delay(2000);
     }
     throw new Error(failureSummary(failure, app));
