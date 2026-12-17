@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
+  Check,
   ChevronDown,
   CircleHelp,
   GitBranch,
@@ -21,7 +22,18 @@ import {
   
 } from "@/lib/gitlab.functions";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -68,10 +80,21 @@ export function GitlabPanel({
   
   const sync = useServerFn(gitlabSync);
 
+  const [repoOpen, setRepoOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [selectedRepo, setSelectedRepo] = useState<string>(
-    gitlabProjectId ? String(gitlabProjectId) : "",
-  );
+  const [keyword, setKeyword] = useState("");
+  const savedRepo =
+    gitlabProjectId && gitlabPath
+      ? { id: gitlabProjectId, path: gitlabPath }
+      : null;
+  const [draftRepo, setDraftRepo] = useState<typeof savedRepo>(null);
+  const selectedRepo = draftRepo ?? savedRepo;
+
+  useEffect(() => {
+    const timer = setTimeout(() => setKeyword(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   const [branch, setBranch] = useState(gitlabBranch ?? "");
   const [expanded, setExpanded] = useState(false);
 
@@ -79,15 +102,30 @@ export function GitlabPanel({
   const connected = conn.isSuccess && (conn.data?.connected ?? false);
 
   const repos = useQuery({
-    queryKey: ["gitlab-repos", search],
-    queryFn: () => listProjects({ data: { search } }),
+    queryKey: ["gitlab-repos", ""],
+    queryFn: () => listProjects({ data: { search: "" } }),
     enabled: expanded && connected,
     retry: false,
   });
 
+  const matches = useQuery({
+    queryKey: ["gitlab-repos", keyword],
+    queryFn: () => listProjects({ data: { search: keyword } }),
+    enabled: repoOpen && connected && Boolean(keyword),
+    retry: false,
+  });
+  const options = new Map<number, { id: number; path: string }>();
+  if (savedRepo) options.set(savedRepo.id, savedRepo);
+  if (selectedRepo) options.set(selectedRepo.id, selectedRepo);
+  for (const repo of repos.data ?? []) options.set(repo.id, repo);
+  if (keyword && keyword === search.trim()) {
+    for (const repo of matches.data ?? []) options.set(repo.id, repo);
+  }
+
   const branches = useQuery({
-    queryKey: ["gitlab-branches", selectedRepo],
-    queryFn: () => listBranches({ data: { gitlabProjectId: Number(selectedRepo) } }),
+    queryKey: ["gitlab-branches", String(selectedRepo?.id ?? "")],
+    queryFn: () =>
+      listBranches({ data: { gitlabProjectId: Number(selectedRepo?.id) } }),
     enabled: expanded && connected && Boolean(selectedRepo),
     retry: false,
   });
@@ -130,7 +168,7 @@ export function GitlabPanel({
 
   const linkMutation = useMutation({
     mutationFn: async () => {
-      const repo = repos.data?.find((r) => String(r.id) === selectedRepo);
+      const repo = selectedRepo;
       if (!repo) throw new Error("请选择仓库");
       if (!branch) throw new Error("请选择分支");
       return link({
@@ -297,29 +335,88 @@ export function GitlabPanel({
         ) : (
           <div className="mt-4 space-y-4">
             <div className="grid gap-4 md:grid-cols-3">
-              <div className="md:col-span-1">
-                <Label className="text-xs">搜索仓库</Label>
-                <Input
-                  className="mt-1.5"
-                  placeholder="按名称过滤"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-              <div>
-                <Label className="text-xs">仓库</Label>
-                <Select value={selectedRepo} onValueChange={setSelectedRepo}>
-                  <SelectTrigger className="mt-1.5">
-                    <SelectValue placeholder={repos.isLoading ? "加载中…" : "选择仓库"} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(repos.data ?? []).map((r) => (
-                      <SelectItem key={r.id} value={String(r.id)}>
-                        {r.path}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div className="min-w-0 md:col-span-2">
+                <Label className="text-xs" htmlFor="gitlab-repo">
+                  仓库
+                </Label>
+                <Popover
+                  open={repoOpen}
+                  onOpenChange={(open) => {
+                    setRepoOpen(open);
+                    if (!open) setSearch("");
+                  }}
+                >
+                  <PopoverTrigger asChild>
+                    <Button
+                      id="gitlab-repo"
+                      variant="outline"
+                      className="mt-1.5 w-full justify-between font-normal"
+                    >
+                      <span className="truncate">
+                        {selectedRepo?.path ??
+                          (repos.isLoading ? "加载中…" : "选择仓库")}
+                      </span>
+                      <ChevronDown className="size-4 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    className="w-[var(--radix-popover-trigger-width)] p-0"
+                  >
+                    <Command label="选择仓库">
+                      <CommandInput
+                        placeholder="搜索仓库名称或路径…"
+                        maxLength={100}
+                        value={search}
+                        onValueChange={setSearch}
+                      />
+                      <CommandList>
+                        <CommandEmpty>
+                          {repos.isLoading ||
+                          search.trim() !== keyword ||
+                          matches.isFetching
+                            ? "搜索中…"
+                            : "未找到匹配的仓库"}
+                        </CommandEmpty>
+                        {[...options.values()].map((repo) => (
+                          <CommandItem
+                            key={repo.id}
+                            value={repo.path}
+                            onSelect={() => {
+                              if (repo.id !== selectedRepo?.id) {
+                                setDraftRepo(repo);
+                                setBranch(
+                                  repo.id === gitlabProjectId
+                                    ? (gitlabBranch ?? "")
+                                    : "",
+                                );
+                              }
+                              setRepoOpen(false);
+                              setSearch("");
+                            }}
+                          >
+                            <span className="truncate" title={repo.path}>
+                              {repo.path}
+                            </span>
+                            {repo.id === gitlabProjectId && (
+                              <Badge variant="secondary" className="shrink-0">
+                                上次使用
+                              </Badge>
+                            )}
+                            {repo.id === selectedRepo?.id && (
+                              <Check className="ml-auto size-4" />
+                            )}
+                          </CommandItem>
+                        ))}
+                      </CommandList>
+                      {keyword && matches.isError && (
+                        <p className="p-2 text-xs text-destructive">
+                          远程搜索失败，请重试
+                        </p>
+                      )}
+                    </Command>
+                  </PopoverContent>
+                </Popover>
               </div>
               <div>
                 <Label className="text-xs">分支</Label>
