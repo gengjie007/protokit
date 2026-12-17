@@ -36,6 +36,19 @@ export function failureSummary(stage, output) {
   if (script) reason = `package.json 缺少 ${script[1]} 脚本`;
   else if (tool) reason = `找不到 ${tool[1]} 命令，请检查工具依赖`;
   else if (output.name === "TimeoutError") reason = "命令执行超时";
+  // SDK transport failures may only provide a message. Never expose its raw contents.
+  if (!reason && !Number.isInteger(output.exitCode) && output.message) {
+    const message = String(output.message);
+    if (/deadline exceeded|timed? ?out/i.test(message))
+      reason = "沙箱命令或通信超时，未收到退出码";
+    else if (/ECONNRESET|socket hang up|connection (?:closed|reset)|stream (?:closed|terminated)|fetch failed|\[unavailable\]/i.test(message))
+      reason = "沙箱通信中断，未收到退出码，请重新部署";
+    else if (output.name === "NotFoundError")
+      reason = "未找到沙箱或执行进程，请重新部署";
+    else if (output.name === "AuthenticationError")
+      reason = "沙箱服务认证失败，请联系管理员";
+    else reason = "未收到沙箱命令退出码，请重试并检查沙箱连接和资源状态";
+  }
   const detail = [code?.[0], reason].filter(Boolean).join(" ");
   return `${stage} · ${at}${detail || "未识别到具体原因，请联系管理员核对该版本日志"}`;
 }

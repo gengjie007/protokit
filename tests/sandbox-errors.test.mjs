@@ -20,3 +20,15 @@ test("keep diagnostic locations and codes without printing credentials or source
   assert.match(failureSummary("启动失败", "Error: listen EADDRINUSE"), /端口/);
   assert.doesNotMatch(failureSummary("启动失败", "Error: https://user:secret@example.com\nAuthorization: Bearer secret"), /secret|example/);
 });
+
+test("distinguish SDK failures without exposing exception messages or guessing OOM", () => {
+  const stage = "沙箱构建失败";
+  const disconnected = summarize(stage, new Error("socket hang up; https://user:secret@example.com"));
+  assert.match(disconnected, /通信中断.*未收到退出码/);
+  assert.doesNotMatch(disconnected, /secret|example/);
+  assert.match(summarize(stage, new Error("deadline exceeded")), /超时/);
+  const unknown = summarize(stage, new Error("Process exited without a result"));
+  assert.match(unknown, /未收到沙箱命令退出码/);
+  assert.doesNotMatch(unknown, /OOM|内存不足/);
+  assert.doesNotMatch(summarize(stage, { exitCode: 1, message: "fetch failed" }), /未收到退出码/);
+});
