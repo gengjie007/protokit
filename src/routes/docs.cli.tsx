@@ -102,7 +102,30 @@ function Manual() {
               >
                 <h2 className="text-xl font-semibold">{title}</h2>
                 {body.split(/```(?:sh|text|powershell)?/).map((block, j) =>
-                  j % 2 ? (
+                  j % 2 && block.startsWith("prompt\n") ? (
+                    <div
+                      key={j}
+                      className="rounded-xl border border-primary/20 bg-primary/5 p-4"
+                    >
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">
+                          AI Agent 提示词
+                        </span>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            copyCliText(block.replace(/^prompt\n/, "").trim())
+                          }
+                        >
+                          <Copy />
+                          复制提示词
+                        </Button>
+                      </div>
+                      <p className="whitespace-pre-wrap break-words text-sm leading-7">
+                        {block.replace(/^prompt\n/, "").trim()}
+                      </p>
+                    </div>
+                  ) : j % 2 ? (
                     <div key={j} className="rounded-xl border bg-muted/60 p-4">
                       <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
                         {title === "命令参考" ? "REFERENCE" : "TERMINAL"}

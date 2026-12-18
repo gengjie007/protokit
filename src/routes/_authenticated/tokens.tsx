@@ -142,9 +142,13 @@ function Tokens() {
                 value={days}
                 onChange={(e) => setDays(e.target.value)}
               >
-                {["7", "30", "90", "custom"].map((d) => (
+                {["7", "30", "90", "365", "custom"].map((d) => (
                   <option key={d} value={d}>
-                    {d === "custom" ? "自定义" : d + " 天"}
+                    {d === "custom"
+                      ? "自定义"
+                      : d === "365"
+                        ? "1 年"
+                        : d + " 天"}
                   </option>
                 ))}
               </select>
