@@ -320,3 +320,19 @@ export async function changeDeployment(
   }
   return { version: created.version };
 }
+
+export async function publishArchive(project: ProjectRow, files: ExtractedFile[]) {
+  const { data, error } = await supabaseAdmin.from("deployments").insert({
+    project_id: project.id, user_id: project.user_id, version: 1,
+    status: "uploading", file_count: files.length,
+    total_size: files.reduce((n, f) => n + f.data.byteLength, 0),
+  }).select("id,version").single();
+  if (error) throw error;
+  try {
+    await publishFiles(project, data.id, files);
+    return { deploymentId: data.id, version: data.version, status: "ready" };
+  } catch (error) {
+    await markFailed(data.id, error);
+    throw error;
+  }
+}

@@ -21,3 +21,5 @@ coverage/
 .DS_Store
 ._*
 *.log
+
+/public/cli/

@@ -217,3 +217,29 @@ drizzle/migrations/   角色与平台配置迁移
 deploy/               容器、反向代理与 Worker 部署文件
 tests/                自动化测试
 ```
+
+## CLI 与个人访问令牌
+
+先按迁移顺序应用 `supabase/migrations/20261217180000_cli.sql`，再更新 Node 应用。服务端需要现有 Supabase 服务角色配置，建议为站点配置 HTTPS 和固定的 `PUBLIC_SITE_URL`。反向代理须向应用透传 `/api/v1/*` 的 Authorization 请求头，保留上传大小和超时配置。
+
+`npm run dev` 与 `npm run build` 会先执行 `npm run build:cli`，在 `public/cli/` 生成自包含 npm 包、校验值和 Markdown 手册。手动调用 Vite 前请先生成这些文件。升级时调整 `cli/package.json` 的版本号。访问 `/docs/cli` 下载安装包，在工作台 `/tokens` 创建令牌。仅在受信任的客户端设置 PROTOKIT_TOKEN。
+
+### API v1
+
+以下路径均相对 `/api/v1`，请求使用 `Authorization: Bearer <token>`。成功返回 `{ok:true,data}`，失败返回 `{ok:false,error:{code,message}}`。列表参数为 page 和 limit。项目支持 UUID 或 slug，版本支持 UUID、vN 或数字。
+
+| 路径 | 方法和输入 |
+| --- | --- |
+| /me | GET 身份与权限 |
+| /projects | GET 列表，POST JSON 提交 name、type 和可选 slug |
+| /projects/:id | GET 详情，PATCH 修改 name，DELETE 删除 |
+| /gitlab/status、/gitlab/repos、/gitlab/branches | GET，仓库支持 search，分支需要 repo |
+| /gitlab/connect、/gitlab/disconnect | POST 获取授权链接或断开连接 |
+| /projects/:id/repository | GET 绑定，POST 子路径 /bind、/switch（repo 和 branch）、/sync、/unbind |
+| /projects/:id/deployments | GET 历史，POST 压缩包原始字节，X-Archive-Name 为 URL 编码文件名 |
+| /projects/:id/deployments/:version | GET 详情，current 查询生产版本，/logs?after=0 读取后续最多 500 行 |
+| /projects/:id/deployments/:version/{promote,redeploy,delete} | POST，expected 必须是查询项目时的 current_deployment_id，可为 null |
+
+绑定、切换、同步、静态发布、重新部署及切换生产版本可带 Idempotency-Key。相同令牌和标识只执行一次，成功后原样重试返回已保存结果，内容变化或首次请求尚未成功时返回 409。遇到冲突先查询实际状态。
+
+执行 `DEPLOY_TARGET=node npm run build && node --test tests/cli.test.mjs` 测试离线安装、API 与模拟后端。数据库测试在有测试用户的迁移后环境执行 `tests/cli.sql`，结尾回滚。

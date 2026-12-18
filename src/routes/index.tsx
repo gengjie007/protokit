@@ -44,6 +44,7 @@ function Landing() {
             <span className="font-mono text-sm">protokit</span>
           </div>
           <div className="flex items-center gap-3">
+            <a href="/docs/cli" className="text-xs text-muted-foreground hover:text-foreground">CLI 使用手册</a>
             <ThemeToggle />
             <Button asChild size="sm">
               <a href="/api/public/sso/start">登录</a>

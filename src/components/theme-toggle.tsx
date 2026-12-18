@@ -17,7 +17,7 @@ const options = [
   { value: "system", label: "跟随系统", icon: Monitor },
 ] as const;
 
-export function ThemeToggle() {
+export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const { theme, setTheme } = useTheme();
   const selected = options.find((option) => option.value === theme)!;
   const Icon = selected.icon;
@@ -26,17 +26,22 @@ export function ThemeToggle() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          variant="outline"
-          size="sm"
+          variant={compact ? "ghost" : "outline"}
+          size={compact ? "icon" : "sm"}
           className="gap-2"
+          title={compact ? `切换主题，当前${selected.label}` : undefined}
           aria-label={`切换主题，当前${selected.label}`}
         >
           <Icon className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden sm:inline">{selected.label}</span>
-          <ChevronDown
-            className="h-3 w-3 text-muted-foreground"
-            aria-hidden="true"
-          />
+          {!compact && (
+            <>
+              <span className="hidden sm:inline">{selected.label}</span>
+              <ChevronDown
+                className="h-3 w-3 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </>
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">

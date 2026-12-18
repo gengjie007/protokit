@@ -1,0 +1,1 @@
+{"name":"protokit-cli","version":"1.0.0","private":true,"bin":{"protokit":"dist/protokit.cjs"},"files":["dist/protokit.cjs","dist/LICENSE.fflate"],"engines":{"node":">=22"}}

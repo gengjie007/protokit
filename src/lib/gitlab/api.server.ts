@@ -279,6 +279,12 @@ export async function getAccessToken(userId: string): Promise<string> {
   return decryptToken(data.access_token_ciphertext);
 }
 
+class GitlabRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export async function gitlabFetch(
   accessToken: string,
   path: string,
@@ -295,7 +301,7 @@ export async function gitlabFetch(
     },
   });
   if (!res.ok) {
-    throw new Error(`GitLab 接口失败（${res.status}）：${url} ${(await res.text()).slice(0, 300)}`);
+    throw new GitlabRequestError(res.status, `GitLab 接口失败（${res.status}）：${url} ${(await res.text()).slice(0, 300)}`);
   }
   return res;
 }
@@ -307,10 +313,11 @@ export type GitlabProject = {
   web_url: string;
 };
 
-export async function listGitlabProjects(accessToken: string, search: string) {
+export async function listGitlabProjects(accessToken: string, search: string, page = 1, limit = 50) {
   const params = new URLSearchParams({
     membership: "true",
-    per_page: "50",
+    per_page: String(limit),
+    page: String(page),
     order_by: "last_activity_at",
     simple: "true",
   });
@@ -319,10 +326,32 @@ export async function listGitlabProjects(accessToken: string, search: string) {
   return (await res.json()) as GitlabProject[];
 }
 
-export async function listBranches(accessToken: string, projectId: number) {
+export class InvalidBranchError extends Error {
+  constructor() {
+    super("GitLab 分支不存在或不可访问，请使用仓库中的实际分支名，不能使用提交 SHA 或标签");
+  }
+}
+
+export async function requireBranch(token: string, projectId: number, branch: string) {
+  if (!branch || branch === "." || branch === "..") throw new InvalidBranchError();
+  // The commits endpoint also resolves tags and SHA values. Runner requires a named branch.
+  try {
+    const response = await gitlabFetch(
+      token,
+      `/projects/${projectId}/repository/branches/${encodeURIComponent(branch)}`,
+    );
+    const data = await response.json();
+    if (data.name !== branch || !data.commit?.id) throw new InvalidBranchError();
+  } catch (error) {
+    if (error instanceof GitlabRequestError && error.status === 404) throw new InvalidBranchError();
+    throw error;
+  }
+}
+
+export async function listBranches(accessToken: string, projectId: number, page = 1, limit = 100) {
   const res = await gitlabFetch(
     accessToken,
-    `/projects/${projectId}/repository/branches?per_page=100`,
+    `/projects/${projectId}/repository/branches?per_page=${limit}&page=${page}`,
   );
   const branches = (await res.json()) as { name: string }[];
   return branches.map((b) => b.name);
@@ -514,4 +543,9 @@ export async function downloadJobArtifacts(
 ): Promise<ArrayBuffer> {
   const res = await gitlabFetch(accessToken, `/projects/${projectId}/jobs/${jobId}/artifacts`);
   return await res.arrayBuffer();
+}
+
+export async function resolveRepo(token: string, repo: string): Promise<GitlabProject> {
+  const response = await gitlabFetch(token, `/projects/${encodeURIComponent(repo)}`);
+  return response.json();
 }

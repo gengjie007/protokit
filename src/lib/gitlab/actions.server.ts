@@ -6,7 +6,7 @@ import {
   getAccessToken,
   listBranches,
   listGitlabProjects,
-  latestCommit,
+  requireBranch,
 } from "./api.server";
 import { randomSecret, signState } from "./crypto.server";
 import { deployFromGitlab } from "./deploy.server";
@@ -83,8 +83,8 @@ export async function linkProject(
   if (fullstack) {
     assertPilotBinding(project.id, input.gitlabProjectId, input.branch);
     requirePreviewConfiguration();
-    await latestCommit(token, input.gitlabProjectId, input.branch);
   }
+  await requireBranch(token, input.gitlabProjectId, input.branch);
   const bindingId = fullstack ? (sameBinding && project.runner_binding_id || crypto.randomUUID()) : null;
   const secret = (sameBinding && project.webhook_secret) || randomSecret();
   const hookId = await ensureWebhook(
@@ -111,19 +111,21 @@ export async function linkProject(
       webhook_id: hookId,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", input.projectId);
+    .eq("id", input.projectId)
+    .eq("user_id", userId);
   if (error) throw error;
   if (project.gitlab_project_id && project.gitlab_project_id !== input.gitlabProjectId && project.webhook_id) {
     await deleteWebhook(token, project.gitlab_project_id, project.webhook_id).catch(() => undefined);
   }
   if (fullstack) {
-    await enqueueBranchHead({
+    const deployment = await enqueueBranchHead({
       id: project.id,
       user_id: project.user_id,
       runner_binding_id: bindingId,
       gitlab_project_id: input.gitlabProjectId,
       gitlab_branch: input.branch,
     });
+    return { ok: true, ...deployment };
   }
   return { ok: true };
 }
@@ -144,7 +146,8 @@ export async function unlinkProject(userId: string, projectId: string) {
       webhook_id: null,
       webhook_secret: null,
     })
-    .eq("id", projectId);
+    .eq("id", projectId)
+    .eq("user_id", userId);
   if (error) throw error;
   return { ok: true };
 }
@@ -186,7 +189,8 @@ export async function syncProject(userId: string, projectId: string) {
       await supabaseAdmin
         .from("projects")
         .update({ webhook_secret: secret, webhook_id: hookId })
-        .eq("id", projectId);
+        .eq("id", projectId)
+        .eq("user_id", userId);
     } catch (error) {
       console.error("[gitlab] webhook refresh failed", error);
     }
