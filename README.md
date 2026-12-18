@@ -220,7 +220,7 @@ tests/                自动化测试
 
 ## CLI 与个人访问令牌
 
-先按迁移顺序应用 `supabase/migrations/20261217180000_cli.sql`，再更新 Node 应用。服务端需要现有 Supabase 服务角色配置，建议为站点配置 HTTPS 和固定的 `PUBLIC_SITE_URL`。反向代理须向应用透传 `/api/v1/*` 的 Authorization 请求头，保留上传大小和超时配置。
+先按迁移顺序应用 `supabase/migrations/20261217180000_cli.sql` 和 `supabase/migrations/20261218120000_cli_token_delete.sql`，再更新 Node 应用。服务端需要现有 Supabase 服务角色配置，建议为站点配置 HTTPS 和固定的 `PUBLIC_SITE_URL`。反向代理须向应用透传 `/api/v1/*` 的 Authorization 请求头，保留上传大小和超时配置。
 
 `npm run dev` 与 `npm run build` 会先执行 `npm run build:cli`，在 `public/cli/` 生成自包含 npm 包、校验值和 Markdown 手册。手动调用 Vite 前请先生成这些文件。升级时调整 `cli/package.json` 的版本号。访问 `/docs/cli` 下载安装包，在工作台 `/tokens` 创建令牌。仅在受信任的客户端设置 PROTOKIT_TOKEN。
 

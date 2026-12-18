@@ -4,7 +4,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { tokens, newToken, revoke } from "@/lib/cli.functions";
+import {
+  tokens,
+  newToken,
+  revoke,
+  deleteRevokedToken,
+} from "@/lib/cli.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +28,9 @@ function Tokens() {
   const { user } = Route.useRouteContext();
   const list = useServerFn(tokens),
     issue = useServerFn(newToken),
-    remove = useServerFn(revoke);
+    revokeToken = useServerFn(revoke),
+    remove = useServerFn(deleteRevokedToken);
+  const [pendingId, setPendingId] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["tokens", user.id],
     queryFn: () => list(),
@@ -236,28 +243,46 @@ function Tokens() {
                     >
                       {state}
                     </span>
-                    {state === "有效" && (
+                    {state !== "已过期" && (
                       <Button
-                        className="ml-auto"
+                        className={
+                          t.revoked_at
+                            ? "ml-auto text-destructive hover:text-destructive"
+                            : "ml-auto"
+                        }
                         size="sm"
                         variant="outline"
+                        disabled={pendingId !== null}
                         onClick={async () => {
+                          const action = t.revoked_at ? "删除" : "撤销";
+                          const message = t.revoked_at
+                            ? "删除后将从列表中移除，无法恢复。历史审计记录会保留。"
+                            : "使用它的 Agent 将无法继续访问。";
                           if (
-                            confirm(
-                              "撤销 " +
-                                t.name +
-                                "？使用它的 Agent 将无法继续访问。",
+                            !confirm(
+                              `确认${action}令牌「${t.name}」？\n${message}`,
                             )
                           )
-                            try {
-                              await remove({ data: t.id });
-                              await query.refetch();
-                            } catch {
-                              toast.error("撤销失败");
-                            }
+                            return;
+                          setPendingId(t.id);
+                          try {
+                            await (t.revoked_at ? remove : revokeToken)({
+                              data: t.id,
+                            });
+                            toast.success(`令牌已${action}`);
+                            await query.refetch();
+                          } catch {
+                            toast.error(`${action}失败，请刷新后重试`);
+                          } finally {
+                            setPendingId(null);
+                          }
                         }}
                       >
-                        撤销
+                        {pendingId === t.id
+                          ? "处理中…"
+                          : t.revoked_at
+                            ? "删除"
+                            : "撤销"}
                       </Button>
                     )}
                   </div>

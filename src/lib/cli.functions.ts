@@ -9,6 +9,7 @@ export const tokens = createServerFn({ method: "GET" })
       .from("cli_tokens")
       .select(fields)
       .eq("user_id", context.userId)
+      .is("deleted_at", null)
       .order("created_at", { ascending: false });
     if (error) throw Error("读取令牌失败，请检查数据库迁移");
     return data as unknown as {
@@ -49,10 +50,29 @@ export const revoke = createServerFn({ method: "POST" })
     const { error } = await db()
       .from("cli_tokens")
       .update({ revoked_at: new Date().toISOString() })
+      .is("revoked_at", null)
       .eq("user_id", context.userId)
       .eq("id", data)
       .select("id")
       .single();
     if (error) throw Error("撤销失败");
+    return true;
+  });
+
+export const deleteRevokedToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((v: unknown) => z.string().uuid().parse(v))
+  .handler(async ({ context, data }) => {
+    const { db } = await import("./cli-token.server");
+    const { error } = await db()
+      .from("cli_tokens")
+      .update({ deleted_at: new Date().toISOString() })
+      .eq("user_id", context.userId)
+      .eq("id", data)
+      .not("revoked_at", "is", null)
+      .is("deleted_at", null)
+      .select("id")
+      .single();
+    if (error) throw Error("只能删除本人已撤销的令牌");
     return true;
   });

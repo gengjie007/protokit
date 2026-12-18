@@ -19,7 +19,15 @@ begin
   raise exception 'duplicate key accepted';
  exception when unique_violation then null;
  end;
+ begin
+  update public.cli_tokens set deleted_at=now() where id=token_id_test;
+  raise exception 'active token deleted';
+ exception when check_violation then null;
+ end;
  update public.cli_tokens set revoked_at=now() where id=token_id_test;
  assert not exists(select 1 from public.cli_tokens where id=token_id_test and revoked_at is null and expires_at>now());
+ update public.cli_tokens set deleted_at=now() where id=token_id_test and user_id=owner_id and revoked_at is not null;
+ assert not exists(select 1 from public.cli_tokens where id=token_id_test and deleted_at is null);
+ assert exists(select 1 from public.cli_audit where token_id=token_id_test);
 end $$;
 rollback;
