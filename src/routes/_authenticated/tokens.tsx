@@ -12,6 +12,15 @@ import {
 } from "@/lib/cli.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 export const Route = createFileRoute("/_authenticated/tokens")({
@@ -30,11 +39,32 @@ function Tokens() {
     issue = useServerFn(newToken),
     revokeToken = useServerFn(revoke),
     remove = useServerFn(deleteRevokedToken);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    id: string;
+    name: string;
+    action: "撤销" | "删除";
+  } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const query = useQuery({
     queryKey: ["tokens", user.id],
     queryFn: () => list(),
   });
+  async function confirmAction() {
+    if (!confirmation || submitting) return;
+    const { id, action } = confirmation;
+    setSubmitting(true);
+    try {
+      await (action === "删除" ? remove : revokeToken)({ data: id });
+      toast.success(`令牌已${action}`);
+      await query.refetch();
+    } catch {
+      toast.error(`${action}失败，请刷新后重试`);
+    } finally {
+      setSubmitting(false);
+      setConfirmation(null);
+    }
+  }
+
   const projects = useQuery({
     queryKey: ["token-projects", user.id],
     queryFn: async () => {
@@ -252,37 +282,16 @@ function Tokens() {
                         }
                         size="sm"
                         variant="outline"
-                        disabled={pendingId !== null}
-                        onClick={async () => {
-                          const action = t.revoked_at ? "删除" : "撤销";
-                          const message = t.revoked_at
-                            ? "删除后将从列表中移除，无法恢复。历史审计记录会保留。"
-                            : "使用它的 Agent 将无法继续访问。";
-                          if (
-                            !confirm(
-                              `确认${action}令牌「${t.name}」？\n${message}`,
-                            )
-                          )
-                            return;
-                          setPendingId(t.id);
-                          try {
-                            await (t.revoked_at ? remove : revokeToken)({
-                              data: t.id,
-                            });
-                            toast.success(`令牌已${action}`);
-                            await query.refetch();
-                          } catch {
-                            toast.error(`${action}失败，请刷新后重试`);
-                          } finally {
-                            setPendingId(null);
-                          }
-                        }}
+                        disabled={submitting}
+                        onClick={() =>
+                          setConfirmation({
+                            id: t.id,
+                            name: t.name,
+                            action: t.revoked_at ? "删除" : "撤销",
+                          })
+                        }
                       >
-                        {pendingId === t.id
-                          ? "处理中…"
-                          : t.revoked_at
-                            ? "删除"
-                            : "撤销"}
+                        {t.revoked_at ? "删除" : "撤销"}
                       </Button>
                     )}
                   </div>
@@ -303,6 +312,35 @@ function Tokens() {
                 </article>
               );
             })}
+      <AlertDialog
+        open={!!confirmation}
+        onOpenChange={(open) => {
+          if (!open && !submitting) setConfirmation(null);
+        }}
+      >
+        <AlertDialogContent className="max-w-[min(28rem,calc(100%-2rem))]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="[overflow-wrap:anywhere]">
+              确认{confirmation?.action}令牌「{confirmation?.name}」？
+            </AlertDialogTitle>
+            <AlertDialogDescription className="leading-6">
+              {confirmation?.action === "删除"
+                ? "删除后，这枚已撤销的令牌将从个人列表中移除，无法恢复。历史审计记录仍会保留。"
+                : "令牌将立即失效，使用它的 Agent 需要配置新令牌才能继续访问。已受理的部署会继续运行。"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={submitting}>取消</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              disabled={submitting}
+              onClick={confirmAction}
+            >
+              {submitting ? "处理中…" : `确认${confirmation?.action}`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   );
 }
