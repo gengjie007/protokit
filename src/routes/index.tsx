@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
+  BookOpen,
   Terminal,
   UploadCloud,
   Link2,
@@ -37,20 +38,44 @@ export const Route = createFileRoute("/")({
 function Landing() {
   return (
     <div className="min-h-screen">
-      <header className="border-b border-border">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
-          <div className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-primary" />
-            <span className="font-mono text-sm">protokit</span>
+      <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur">
+        <nav
+          aria-label="官网导航"
+          className="mx-auto flex h-16 max-w-5xl items-center gap-2 px-4 sm:gap-8"
+        >
+          <a href="/" aria-label="Protokit 首页" className="flex items-center gap-2">
+            <span className="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">
+              <Terminal className="size-4" strokeWidth={2.5} />
+            </span>
+            <span className="font-mono text-base font-semibold tracking-tight">protokit</span>
+          </a>
+          <div className="hidden items-center gap-6 text-sm font-medium text-muted-foreground sm:flex">
+            <a href="#publish" className="transition-colors hover:text-primary">
+              发布流程
+            </a>
+            <a href="#features" className="transition-colors hover:text-primary">
+              产品功能
+            </a>
           </div>
-          <div className="flex items-center gap-3">
-            <a href="/docs/cli" className="text-xs text-muted-foreground hover:text-foreground">CLI 使用手册</a>
-            <ThemeToggle />
-            <Button asChild size="sm">
-              <a href="/api/public/sso/start">登录</a>
+          <div className="ml-auto flex items-center gap-1 text-muted-foreground">
+            <a
+              href="/docs/cli"
+              aria-label="CLI 使用手册"
+              className="flex h-9 items-center gap-1.5 rounded-md px-1 text-sm transition-colors hover:bg-accent hover:text-foreground sm:gap-2 sm:px-2"
+            >
+              <BookOpen className="size-4" />
+              <span>CLI<span className="hidden sm:inline"> 使用手册</span></span>
+            </a>
+            <ThemeToggle compact />
+            <span className="mx-3 hidden h-5 w-px bg-border sm:block" />
+            <Button asChild className="group gap-1.5 px-3 sm:px-4">
+              <a href="/api/public/sso/start">
+                登录
+                <ArrowRight className="hidden motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5 min-[360px]:block" />
+              </a>
             </Button>
           </div>
-        </div>
+        </nav>
       </header>
 
       <main>
@@ -72,7 +97,7 @@ function Landing() {
             </Button>
           </div>
 
-          <div className="mt-14 overflow-hidden rounded-lg border border-border bg-card">
+          <div id="publish" className="mt-14 scroll-mt-24 overflow-hidden rounded-lg border border-border bg-card">
             <div className="flex items-center gap-1.5 border-b border-border px-4 py-2.5">
               <span className="h-2.5 w-2.5 rounded-full bg-muted-foreground/30" />
               <span className="h-2.5 w-2.5 rounded-full bg-muted-foreground/30" />
@@ -88,7 +113,7 @@ function Landing() {
           </div>
         </section>
 
-        <section className="border-t border-border">
+        <section id="features" className="scroll-mt-16 border-t border-border">
           <div className="mx-auto max-w-5xl px-4 py-16">
             <h2 className="text-sm font-medium text-muted-foreground">简单的展示页，完整的应用，都能发布</h2>
             <div className="mt-6 grid gap-8 sm:grid-cols-2">
